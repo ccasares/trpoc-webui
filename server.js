@@ -14,7 +14,7 @@ const crypto = require('crypto');
 
 const env = process.env;
 const PORT = Number(env.PORT) || 3000;
-const ROLES = ['colaborador', 'lector'];
+const ROLES = ['colaborador', 'lector', 'compras', 'ingenieria'];
 const AUTHORITY = (env.ENTRA_AUTHORITY_HOST || 'https://login.microsoftonline.com').replace(/\/+$/, '');
 const ALLOW_BROWSER_CREDENTIALS = String(env.ALLOW_BROWSER_CREDENTIALS || 'true').toLowerCase() !== 'false';
 const ALLOWED_ORIGINS = String(env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
@@ -31,7 +31,8 @@ function serverCreds(role) {
   return { clientId: env[`ENTRA_CLIENT_ID_${R}`] || '', clientSecret: env[`ENTRA_CLIENT_SECRET_${R}`] || '' };
 }
 const serverTenant = () => env.ENTRA_TENANT_ID || '';
-const serverScope = () => env.ENTRA_SCOPE || '';
+// Scope común (ENTRA_SCOPE) o específico de la identidad (ENTRA_SCOPE_<ROL>), por si otro caso de uso protege otra API.
+const serverScope = (role) => (role && env[`ENTRA_SCOPE_${role.toUpperCase()}`]) || env.ENTRA_SCOPE || '';
 
 /* ------------------------------ Utilidades ------------------------------ */
 const SECURITY_HEADERS = {
@@ -113,8 +114,8 @@ const CLIENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 /* ------------------------------ Servicio de token ------------------------------ */
 function tokenConfig() {
   const roles = {};
-  for (const r of ROLES) { const c = serverCreds(r); roles[r] = { clientId: !!c.clientId, clientSecret: !!c.clientSecret }; }
-  return { service: 'entra-token', version: 1, authority: AUTHORITY, tenantId: !!serverTenant(), scope: !!serverScope(), roles, allowBrowserCredentials: ALLOW_BROWSER_CREDENTIALS };
+  for (const r of ROLES) { const c = serverCreds(r); roles[r] = { clientId: !!c.clientId, clientSecret: !!c.clientSecret, scope: !!serverScope(r) }; }
+  return { service: 'entra-token', version: 2, authority: AUTHORITY, tenantId: !!serverTenant(), scope: !!serverScope(), roles, allowBrowserCredentials: ALLOW_BROWSER_CREDENTIALS };
 }
 
 async function handleToken(req, res) {
@@ -126,13 +127,13 @@ async function handleToken(req, res) {
     return send(res, e.status || 400, { error: 'invalid_request', error_description: e.status === 413 ? 'Cuerpo demasiado grande.' : 'JSON no válido.' }, corsHeaders(req));
   }
   const role = String(input.role || '');
-  if (!ROLES.includes(role)) return send(res, 400, { error: 'invalid_request', error_description: 'role debe ser «colaborador» o «lector».' }, corsHeaders(req));
+  if (!ROLES.includes(role)) return send(res, 400, { error: 'invalid_request', error_description: `role debe ser uno de: ${ROLES.join(', ')}.` }, corsHeaders(req));
 
   const sc = serverCreds(role);
   const fromBrowser = (v) => (ALLOW_BROWSER_CREDENTIALS && typeof v === 'string' ? v.trim() : '');
   // Los valores del servidor tienen prioridad; los del navegador sólo completan lo que falte (si está permitido).
   const tenantId = serverTenant() || fromBrowser(input.tenantId);
-  const scope = serverScope() || fromBrowser(input.scope);
+  const scope = serverScope(role) || fromBrowser(input.scope);
   const clientId = sc.clientId || fromBrowser(input.clientId);
   const clientSecret = sc.clientSecret || fromBrowser(input.clientSecret);
   const source = sc.clientSecret ? 'server' : 'browser';

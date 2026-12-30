@@ -48,9 +48,28 @@ heroku create <nombre-app>
 heroku config:set ENTRA_TENANT_ID=<tenant> ENTRA_SCOPE='api://<application-id>/.default' \
   ENTRA_CLIENT_ID_COLABORADOR=<id> ENTRA_CLIENT_SECRET_COLABORADOR=<secret> \
   ENTRA_CLIENT_ID_LECTOR=<id> ENTRA_CLIENT_SECRET_LECTOR=<secret> \
+  ENTRA_CLIENT_ID_COMPRAS=<id> ENTRA_CLIENT_SECRET_COMPRAS=<secret> \
+  ENTRA_CLIENT_ID_INGENIERIA=<id> ENTRA_CLIENT_SECRET_INGENIERIA=<secret> \
   BASIC_AUTH_USER=<usuario> BASIC_AUTH_PASSWORD=<contraseña>
 git push heroku main
 ```
+
+## Identidades y tokens
+
+Los tokens de Entra ID no están ligados a un caso de uso concreto. Cada identidad obtiene y guarda su propio token:
+
+| Identidad (`role`) | Uso | Variables de entorno |
+|---|---|---|
+| `colaborador` | MCP Tool Explorer | `ENTRA_CLIENT_ID_COLABORADOR`, `ENTRA_CLIENT_SECRET_COLABORADOR` |
+| `lector` | MCP Tool Explorer | `ENTRA_CLIENT_ID_LECTOR`, `ENTRA_CLIENT_SECRET_LECTOR` |
+| `compras` | Caso de uso por definir | `ENTRA_CLIENT_ID_COMPRAS`, `ENTRA_CLIENT_SECRET_COMPRAS` |
+| `ingenieria` | Caso de uso por definir | `ENTRA_CLIENT_ID_INGENIERIA`, `ENTRA_CLIENT_SECRET_INGENIERIA` |
+
+- **Scope:** `ENTRA_TENANT_ID` y `ENTRA_SCOPE` son comunes. `ENTRA_SCOPE_<ROL>` (opcional) define un scope distinto para una identidad.
+- **Persistencia:** los tokens se guardan en cookies locales (`traf_tk_<rol>`, SameSite=Strict, Secure en HTTPS) y se recuperan al recargar la página.
+- **Renovación:** cada token se renueva automáticamente 90 s antes de caducar si el servicio de token puede obtenerlo. También se renueva tras un HTTP 401.
+- **Límite de tamaño:** las cookies viajan en cada petición y el router de Heroku limita cada cabecera a 8 KB. Si al guardar un token el total superase ~7 KB, ese token se guarda en `localStorage`.
+- **Visor JWT:** desde Configuración → «Identidades y tokens» o desde «Gestionar token» se puede ver el contenido del JWT (cabecera y payload en JSON). La decodificación es local y no verifica la firma.
 
 ## Servicio de token
 
@@ -58,7 +77,7 @@ git push heroku main
 |---|---|
 | `GET /api/health` | Comprobación de estado (sin autenticación). |
 | `GET /api/token/config` | Indica qué parámetros tiene el servidor configurados (sólo booleanos, nunca valores). |
-| `POST /api/token` | Cuerpo JSON `{ "role": "colaborador" \| "lector", "tenantId"?, "scope"?, "clientId"?, "clientSecret"? }`. Devuelve `{ token_type, expires_in, access_token, credentialSource }` o el error de Entra ID. |
+| `POST /api/token` | Cuerpo JSON `{ "role": "colaborador" \| "lector" \| "compras" \| "ingenieria", "tenantId"?, "scope"?, "clientId"?, "clientSecret"? }`. Devuelve `{ token_type, expires_in, access_token, credentialSource }` o el error de Entra ID. |
 
 Comportamiento:
 
@@ -76,8 +95,8 @@ Si el servicio de token no está disponible, «Gestionar token» ofrece como alt
 ## Seguridad
 
 - No hay secretos en el código fuente.
-- Los tokens y el historial se mantienen sólo en memoria del navegador.
-- La configuración se guarda en cookies locales, o en `localStorage` si no hay cookies.
+- La configuración y los tokens se guardan en cookies locales, o en `localStorage` si no hay cookies (fichero abierto con doble clic).
+- El historial de actividad se mantiene sólo en memoria.
 - Las herramientas MCP de escritura requieren confirmación explícita.
 - Los scripts de colecciones Postman importadas nunca se ejecutan.
 

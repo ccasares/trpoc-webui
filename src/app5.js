@@ -533,8 +533,8 @@ const MonitorView = {
 const ConfigView = {
   init(root) {
     this.root = root;
-    root.appendChild(viewHead('Configuración', 'Configuración de la POC', `Todos los datos de configuración (endpoints, base paths, credenciales, modelos y ajustes de interfaz) se guardan en este navegador (${ConfigurationManager.storeKind === 'local' ? 'almacenamiento local, porque el fichero está abierto en local y el navegador no admite cookies' : 'cookies locales'}). Los access tokens y el historial de actividad se mantienen sólo en memoria.`));
-    const sections = [['import', 'Importación de Postman', 'upload'], ...CONFIG_GROUPS.map(g => [g.key, g.title, g.icon]), ['tokens', 'Tokens de Entra ID', 'key'], ['models', 'Modelos configurados', 'layers'], ['cors', 'CORS y origen', 'globe'], ['storage', 'Almacenamiento', 'lock']];
+    root.appendChild(viewHead('Configuración', 'Configuración de la POC', `Todos los datos de configuración (endpoints, base paths, credenciales, modelos y ajustes de interfaz) se guardan en este navegador (${ConfigurationManager.storeKind === 'local' ? 'almacenamiento local, porque el fichero está abierto en local y el navegador no admite cookies' : 'cookies locales'}). Los access tokens de Entra ID también se guardan ahí hasta su expiración; el historial de actividad se mantiene sólo en memoria.`));
+    const sections = [['import', 'Importación de Postman', 'upload'], ...CONFIG_GROUPS.flatMap(g => g.key === 'entra' ? [[g.key, g.title, g.icon], ['tokens', 'Identidades y tokens', 'key']] : [[g.key, g.title, g.icon]]), ['models', 'Modelos configurados', 'layers'], ['cors', 'CORS y origen', 'globe'], ['storage', 'Almacenamiento', 'lock']];
     const nav = h('div', { class: 'card cfg-nav' }, sections.map(([k, l, ic]) => h('a', { 'data-sec': k, icon: ic, onclick: () => { const t = $(`#cfg-${k}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); $$('.cfg-nav a').forEach(a => a.classList.toggle('on', a.dataset.sec === k)); } }, l)));
     $$('svg', nav).forEach(s => { s.style.width = '17px'; s.style.height = '17px'; });
     this.content = h('div', { class: 'stack', style: { gap: '20px' } });
@@ -560,7 +560,7 @@ const ConfigView = {
     this.missingBox = h('div');
     const importSec = this.section('import', 'Importación de Postman', 'upload', 'Cargue la colección (Collection v2.1) y/o el entorno exportados de Postman para inicializar la configuración (se guarda en este navegador). Los scripts importados nunca se ejecutan.', h('div', { class: 'card-pad stack' }, this.dropZone(), this.reportBox = h('div'), this.missingBox));
     const groups = CONFIG_GROUPS.map(g => this.section(g.key, g.title, g.icon, g.desc, h('div', { class: 'cfg-fields' }, CONFIG_FIELDS.filter(f => f.group === g.key).map(f => this.field(f)))));
-    const tokens = this.section('tokens', 'Tokens de Entra ID (introducidos manualmente)', 'key', 'Un token y una caché independientes por identidad. Se reutilizan mientras sean válidos (margen de seguridad de 60 s).', h('div', { class: 'cfg-fields' }, Object.values(ROLES).map(r => h('div', { class: 'stack' }, h('div', { class: 'row' }, h('span', { class: 'tag slate', text: r.label })), TokenPanel(r.key)))));
+    const tokens = this.section('tokens', 'Identidades y tokens', 'key', 'Un token independiente por identidad, compartido por todos los casos de uso. Se guardan en cookies locales hasta su expiración y se renuevan automáticamente antes de caducar.', h('div', { class: 'card-pad' }, TokensTable()));
     this.modelsBox = h('div', { class: 'card-pad' });
     const models = this.section('models', 'Modelos configurados (Model Routing)', 'layers', 'Identificadores exactos que se envían en el atributo «model». Se pueden añadir nuevos identificadores.', this.modelsBox);
     const origin = location.origin === 'null' || location.protocol === 'file:' ? 'null (fichero local · file://)' : location.origin;
@@ -580,10 +580,11 @@ const ConfigView = {
       h('ul', { class: 'small', style: { margin: 0, paddingLeft: '1.2em' } }, [
         ConfigurationManager.storeKind === 'local' ? 'Configuración completa (incluidos client_id, client_secret y Client Secrets de Entra ID): localStorage del navegador, claves «traf_*». En Chrome, todas las páginas abiertas como fichero local comparten este almacenamiento.' : 'Configuración completa (incluidos client_id, client_secret y Client Secrets de Entra ID): cookies locales «traf_*», SameSite=Strict, Secure en HTTPS, caducidad 180 días. Las cookies se envían al servidor que aloja este HTML (no a los endpoints de MuleSoft).',
         'Los datos se guardan sin cifrar en el perfil del navegador: en equipos compartidos, elimine la configuración al terminar la demostración.',
-        'Access tokens de Entra ID, historial de actividad y conversaciones: sólo en memoria; se pierden al recargar la página.',
+        ConfigurationManager.storeKind === 'local' ? 'Access tokens de Entra ID: localStorage (claves «traf_tk_*»), hasta 24 h después de su expiración; se renuevan automáticamente. Historial de actividad y conversaciones: sólo en memoria.' : 'Access tokens de Entra ID: cookies locales «traf_tk_*» (SameSite=Strict), que caducan 24 h después del token; se renuevan automáticamente antes de caducar. Historial de actividad y conversaciones: sólo en memoria.',
         'Las credenciales se enmascaran en el inspector, en los comandos curl y en las exportaciones.'].map(t => h('li', { text: t }))),
       h('div', null, h('button', { class: 'btn btn-danger btn-sm', icon: 'trash', onclick: async () => { if (await UI.confirm('Restablecer preferencias', h('p', { text: 'Se eliminará toda la configuración guardada en este navegador (cookies y almacenamiento local, incluidos los secretos). La configuración en memoria se mantiene hasta recargar la página.' }), 'Eliminar', true)) { ConfigurationManager.resetPrefs(); UI.toast('Configuración guardada eliminada', '', 'ok'); } } }, 'Eliminar configuración guardada'))));
-    this.content.replaceChildren(importSec, ...groups, tokens, models, cors, storage);
+    const ei = CONFIG_GROUPS.findIndex(g => g.key === 'entra') + 1;
+    this.content.replaceChildren(importSec, ...groups.slice(0, ei), tokens, ...groups.slice(ei), models, cors, storage);
     this.paintReport(); this.paintMissing(); this.paintModels();
   },
   dropZone() {
@@ -625,8 +626,8 @@ const ConfigView = {
     if (!this.missingBox) return;
     const names = { mcp: 'MCP', copilot: 'Copilot Studio', gcp: 'Google Cloud', semantic: 'Semantic Routing', models: 'Model Routing' };
     const rows = Object.keys(names).map(k => [names[k], ConfigurationManager.missingFor(k).map(f => f.label)]);
-    const ent = ConfigurationManager.missingEntra('colaborador').concat(ConfigurationManager.missingEntra('lector')).filter((v, i, a) => a.indexOf(v) === i);
-    rows.push(['Entra ID (obtención automática, opcional)', ent]);
+    const ent = MCP_ROLES.flatMap(r => ConfigurationManager.missingEntra(r)).filter((v, i, a) => a.indexOf(v) === i);
+    rows.push(['Entra ID · comando curl (MCP, opcional)', ent]);
     this.missingBox.replaceChildren(h('div', null, h('div', { class: 'flabel', text: 'Parámetros pendientes por caso de uso' }), h('dl', { class: 'kv mt-s' }, rows.map(([k, m]) => [h('dt', { text: k }), h('dd', null, m.length ? m.map(x => h('span', { class: 'tag warn', style: { marginRight: '4px' }, text: x })) : h('span', { class: 'tag ok', text: 'Completo' }))]))));
   },
   paintModels() {
@@ -644,7 +645,8 @@ window.addEventListener('error', (e) => { console.error(e.error || e.message); }
 window.addEventListener('unhandledrejection', (e) => { console.error(e.reason); });
 document.addEventListener('DOMContentLoaded', () => {
   ConfigurationManager.init();
-  AppState.mcp.role = ROLES[ConfigurationManager.get('mcpDefaultRole')] ? ConfigurationManager.get('mcpDefaultRole') : 'colaborador';
+  TokenManager.init();
+  AppState.mcp.role = MCP_ROLES.includes(ConfigurationManager.get('mcpDefaultRole')) ? ConfigurationManager.get('mcpDefaultRole') : 'colaborador';
   UIController.init();
   TokenManager.probeBackend();
   Bus.on('config', (d) => { if (d && d.key === 'tokenServiceUrl') TokenManager.probeBackend(); });

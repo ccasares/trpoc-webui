@@ -1,7 +1,7 @@
 'use strict';
 /* =====================================================================
    Técnicas Reunidas | Agent Fabric Experience
-   Aplicación de un único fichero servida por server.js, que además ofrece el servicio de token de Entra ID (/api/token). Configuración en cookies locales (o localStorage si no hay cookies); tokens e historial sólo en memoria.
+   Aplicación de un único fichero servida por server.js, que además ofrece el servicio de token de Entra ID (/api/token). Configuración y tokens en cookies locales (o localStorage si no hay cookies); historial sólo en memoria.
    ===================================================================== */
 
 /* ------------------------------ Utilidades ------------------------------ */
@@ -157,6 +157,11 @@ const Util = {
       return JSON.parse(json);
     } catch (_) { return null; }
   },
+  /** Decodifica cabecera y payload de un JWT (sin verificar la firma). */
+  decodeJwtParts(token) {
+    const dec = (seg) => { const b = seg.replace(/-/g, '+').replace(/_/g, '/'); const pad = b + '='.repeat((4 - b.length % 4) % 4); return JSON.parse(decodeURIComponent(Array.from(atob(pad), c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0')).join(''))); };
+    try { const p = String(token).split('.'); if (p.length < 2) return null; return { header: dec(p[0]), payload: dec(p[1]), signatureLength: (p[2] || '').length }; } catch (_) { return null; }
+  },
   debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 };
 
@@ -170,8 +175,16 @@ const Bus = {
 /* ------------------------------ AppState ------------------------------ */
 const ROLES = {
   colaborador: { key: 'colaborador', label: 'Colaborador', desc: 'Identidad con permisos de colaboración', icon: 'userEdit' },
-  lector: { key: 'lector', label: 'Lector', desc: 'Identidad con permisos de lectura', icon: 'eye' }
+  lector: { key: 'lector', label: 'Lector', desc: 'Identidad con permisos de lectura', icon: 'eye' },
+  compras: { key: 'compras', label: 'Compras', desc: 'Identidad del área de Compras', icon: 'coins' },
+  ingenieria: { key: 'ingenieria', label: 'Ingeniería', desc: 'Identidad del área de Ingeniería', icon: 'building' }
 };
+/* Identidades seleccionables en el MCP Tool Explorer. El resto se usará en otros casos de uso. */
+const MCP_ROLES = ['colaborador', 'lector'];
+const ROLE_USES = { colaborador: 'MCP Tool Explorer', lector: 'MCP Tool Explorer', compras: 'Caso de uso pendiente de definir', ingenieria: 'Caso de uso pendiente de definir' };
+const roleCap = (r) => r.charAt(0).toUpperCase() + r.slice(1);
+/** Claves de configuración del Client ID / Client Secret de una identidad. */
+const credKeys = (role) => ({ id: `entraClientId${roleCap(role)}`, secret: `entraSecret${roleCap(role)}` });
 const MODULES = {
   inicio: { label: 'Inicio', icon: 'home' },
   mcp: { label: 'MCP Tool Explorer', icon: 'tool', color: '#5f7997' },
@@ -206,7 +219,8 @@ const CONFIG_GROUPS = [
   { key: 'copilot', title: 'Copilot Studio', icon: 'copilot', desc: 'Agente de Microsoft Copilot Studio expuesto mediante A2A a través de Omni Gateway.' },
   { key: 'gcp', title: 'Google Cloud Agent', icon: 'cloud', desc: 'Agente de Google Cloud (ADK / Agent Engine) expuesto mediante A2A a través de Omni Gateway.' },
   { key: 'llm', title: 'LLM Model Proxies', icon: 'layers', desc: 'Model Proxies de MuleSoft para Semantic Routing y Model Routing.' },
-  { key: 'mcp', title: 'MCP y Entra ID', icon: 'tool', desc: 'MCP Server de EasyVista protegido mediante Bearer Token de Microsoft Entra ID.' },
+  { key: 'mcp', title: 'MCP Server', icon: 'tool', desc: 'MCP Server de EasyVista protegido mediante Bearer Token de Microsoft Entra ID (identidades Colaborador y Lector).' },
+  { key: 'entra', title: 'Identidades y Entra ID', icon: 'shield', desc: 'Identidades de Microsoft Entra ID (client_credentials) compartidas por todos los casos de uso. Cada identidad tiene su propio token. Los valores configurados en el servidor (Config Vars) tienen prioridad sobre estos.' },
   { key: 'http', title: 'Red y tiempos', icon: 'clock', desc: 'Timeouts de las invocaciones HTTP.' }
 ];
 const CONFIG_FIELDS = [
@@ -233,15 +247,19 @@ const CONFIG_FIELDS = [
   { key: 'mcpEndpoint', group: 'mcp', label: 'Endpoint MCP (Streamable HTTP)', type: 'url', persist: true, full: true, def: 'https://large-gateway-pc8vdu.2ky31l-1.deu-c1.eu1.cloudhub.io/easyvistamcpserver/mcp', required: ['mcp'] },
   { key: 'mcpProtocolVersion', group: 'mcp', label: 'Versión MCP propuesta en initialize', persist: true, def: '2025-06-18', type: 'select', options: ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'], hint: 'Versión que el cliente propone. Se utiliza la versión que devuelva el servidor en la respuesta de initialize.' },
   { key: 'mcpDefaultRole', pm: 'agente', group: 'mcp', label: 'Rol inicial (variable «agente»)', type: 'select', options: ['colaborador', 'lector'], def: 'colaborador', persist: true },
-  { key: 'tokenServiceUrl', group: 'mcp', label: 'Servicio de token (backend)', persist: true, full: true, def: '/api/token', hint: 'Servicio del servidor de la aplicación (server.js en Heroku) que solicita el token a Entra ID. La página web nunca llama directamente a Entra ID. Ruta relativa al origen de la aplicación o URL absoluta.' },
-  { key: 'entraTenantId', group: 'mcp', label: 'Tenant ID de Entra ID', persist: true, placeholder: 'No informado en los ficheros exportados', hint: 'Se envía al servicio de token sólo si el servidor no tiene ENTRA_TENANT_ID configurado. También se usa en el comando curl alternativo.' },
-  { key: 'entraTokenEndpoint', group: 'mcp', label: 'Token endpoint', persist: true, full: true, def: 'https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token', hint: 'Sólo para el comando curl alternativo. El servicio de token del servidor utiliza siempre https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token.' },
-  { key: 'entraScope', group: 'mcp', label: 'Scope / resource', persist: true, placeholder: 'p. ej. api://<application-id>/.default', hint: 'No informado en los ficheros exportados.' },
-  { key: 'entraGrantType', group: 'mcp', label: 'Grant type', persist: true, def: 'client_credentials', type: 'select', options: ['client_credentials'] },
-  { key: 'entraClientIdColaborador', group: 'mcp', label: 'Client ID · Colaborador', persist: true, placeholder: 'No informado en los ficheros exportados' },
-  { key: 'entraSecretColaborador', pm: 'entra_secret_colaborador', group: 'mcp', label: 'Client Secret · Colaborador', sensitive: true, secret: true },
-  { key: 'entraClientIdLector', group: 'mcp', label: 'Client ID · Lector', persist: true, placeholder: 'No informado en los ficheros exportados' },
-  { key: 'entraSecretLector', pm: 'entra_secret_lector', group: 'mcp', label: 'Client Secret · Lector', sensitive: true, secret: true },
+  { key: 'tokenServiceUrl', group: 'entra', label: 'Servicio de token (backend)', persist: true, full: true, def: '/api/token', hint: 'Servicio del servidor de la aplicación (server.js en Heroku) que solicita el token a Entra ID. La página web nunca llama directamente a Entra ID. Ruta relativa al origen de la aplicación o URL absoluta.' },
+  { key: 'entraTenantId', group: 'entra', label: 'Tenant ID de Entra ID', persist: true, placeholder: 'No informado en los ficheros exportados', hint: 'Se envía al servicio de token sólo si el servidor no tiene ENTRA_TENANT_ID configurado. También se usa en el comando curl alternativo.' },
+  { key: 'entraTokenEndpoint', group: 'entra', label: 'Token endpoint', persist: true, full: true, def: 'https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token', hint: 'Sólo para el comando curl alternativo. El servicio de token del servidor utiliza siempre https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token.' },
+  { key: 'entraScope', group: 'entra', label: 'Scope / resource', persist: true, placeholder: 'p. ej. api://<application-id>/.default', hint: 'No informado en los ficheros exportados.' },
+  { key: 'entraGrantType', group: 'entra', label: 'Grant type', persist: true, def: 'client_credentials', type: 'select', options: ['client_credentials'] },
+  { key: 'entraClientIdColaborador', group: 'entra', label: 'Client ID · Colaborador', persist: true, placeholder: 'No informado en los ficheros exportados' },
+  { key: 'entraSecretColaborador', pm: 'entra_secret_colaborador', group: 'entra', label: 'Client Secret · Colaborador', sensitive: true, secret: true },
+  { key: 'entraClientIdLector', group: 'entra', label: 'Client ID · Lector', persist: true, placeholder: 'No informado en los ficheros exportados' },
+  { key: 'entraSecretLector', pm: 'entra_secret_lector', group: 'entra', label: 'Client Secret · Lector', sensitive: true, secret: true },
+  { key: 'entraClientIdCompras', group: 'entra', label: 'Client ID · Compras', persist: true, placeholder: 'Pendiente' },
+  { key: 'entraSecretCompras', group: 'entra', label: 'Client Secret · Compras', sensitive: true, secret: true },
+  { key: 'entraClientIdIngenieria', group: 'entra', label: 'Client ID · Ingeniería', persist: true, placeholder: 'Pendiente' },
+  { key: 'entraSecretIngenieria', group: 'entra', label: 'Client Secret · Ingeniería', sensitive: true, secret: true },
   { key: 'mcpTimeout', group: 'mcp', label: 'Timeout de invocaciones MCP (s)', type: 'number', persist: true, def: 90, min: 5, max: 600 },
 
   { key: 'httpTimeout', group: 'http', label: 'Timeout general (s)', type: 'number', persist: true, def: 90, min: 5, max: 600, hint: 'Se aplica a Copilot Studio, Google Cloud y Agent Cards. Implementado con AbortController.' }
@@ -265,14 +283,14 @@ const CookieStore = {
     if (all[base] === undefined) return undefined;
     try { return decodeURIComponent(all[base]); } catch (_) { return undefined; }
   },
-  set(name, value) {
+  set(name, value, maxAge = this.MAX_AGE) {
     this.remove(name);
     const enc = encodeURIComponent(String(value ?? ''));
-    if (enc.length <= this.CHUNK) { this.raw(name, enc); return; }
+    if (enc.length <= this.CHUNK) { this.raw(name, enc, maxAge); return; }
     const parts = enc.match(new RegExp(`.{1,${this.CHUNK}}`, 'g'));
     // No cortar una secuencia %XX entre dos trozos
     for (let i = 0; i < parts.length - 1; i++) { const m = parts[i].match(/%[0-9A-F]?$/i); if (m) { parts[i + 1] = m[0] + parts[i + 1]; parts[i] = parts[i].slice(0, -m[0].length); } }
-    parts.forEach((c, i) => this.raw(`${name}__${i}`, c)); this.raw(`${name}__n`, String(parts.length));
+    parts.forEach((c, i) => this.raw(`${name}__${i}`, c, maxAge)); this.raw(`${name}__n`, String(parts.length), maxAge);
   },
   remove(name) { const all = this.all(); const base = this.PREFIX + name; Object.keys(all).filter(k => k === base || k.startsWith(base + '__')).forEach(k => { document.cookie = `${k}=${this.attrs(0)}`; }); },
   clearAll() { Object.keys(this.all()).filter(k => k.startsWith(this.PREFIX)).forEach(k => { document.cookie = `${k}=${this.attrs(0)}`; }); }
@@ -285,7 +303,7 @@ const LocalStore = {
   available() { try { localStorage.setItem('traf__probe', '1'); const ok = localStorage.getItem('traf__probe') === '1'; localStorage.removeItem('traf__probe'); return ok; } catch (_) { return false; } },
   raw(name, value) { localStorage.setItem(this.PREFIX + name, value); },
   get(name) { const v = localStorage.getItem(this.PREFIX + name); return v === null ? undefined : v; },
-  set(name, value) { localStorage.setItem(this.PREFIX + name, String(value ?? '')); },
+  set(name, value) { localStorage.setItem(this.PREFIX + name, String(value ?? '')); }, // la caducidad de los tokens se gestiona en TokenManager
   remove(name) { localStorage.removeItem(this.PREFIX + name); },
   clearAll() { Object.keys(localStorage).filter(k => k.startsWith(this.PREFIX)).forEach(k => localStorage.removeItem(k)); }
 };
@@ -341,8 +359,8 @@ const ConfigurationManager = {
   },
   missingEntra(role) {
     const req = [['entraTokenEndpoint', 'Token endpoint'], ['entraScope', 'Scope / resource'],
-      [role === 'lector' ? 'entraClientIdLector' : 'entraClientIdColaborador', `Client ID · ${ROLES[role].label}`],
-      [role === 'lector' ? 'entraSecretLector' : 'entraSecretColaborador', `Client Secret · ${ROLES[role].label}`]];
+      [credKeys(role).id, `Client ID · ${ROLES[role].label}`],
+      [credKeys(role).secret, `Client Secret · ${ROLES[role].label}`]];
     const out = req.filter(([k]) => !String(this.values[k] || '').trim()).map(([, l]) => l);
     if (String(this.values.entraTokenEndpoint || '').includes('{tenantId}') && !String(this.values.entraTenantId || '').trim()) out.unshift('Tenant ID');
     return out;
@@ -437,7 +455,7 @@ const PostmanImporter = {
       if (!key) { rep.notes.push(`Variable «${v.key}» sin correspondencia (ignorada).`); return; }
       if (String(v.value ?? '').trim() === '') { rep.warnings.push(`Variable «${v.key}» vacía en el entorno.`); return; }
       if (key === 'mcpDefaultRole') {
-        if (!ROLES[v.value]) { rep.warnings.push(`Valor de «agente» no reconocido: ${v.value}`); return; }
+        if (!MCP_ROLES.includes(v.value)) { rep.warnings.push(`Valor de «agente» no reconocido: ${v.value}`); return; }
         ConfigurationManager.set(key, v.value, true); MCPView.setRole(v.value, true);
       } else ConfigurationManager.set(key, String(v.value), true);
       rep.applied.push(`${v.key}${CONFIG_FIELDS.find(f => f.key === key).secret ? ` (secreto, guardado en ${ConfigurationManager.storeLabel()})` : ''}`);
@@ -448,7 +466,7 @@ const PostmanImporter = {
   finish(rep) {
     rep.missing = {};
     ['mcp', 'copilot', 'gcp', 'semantic', 'models'].forEach(m => { const miss = ConfigurationManager.missingFor(m); if (miss.length) rep.missing[m] = miss.map(f => f.label); });
-    const ent = ConfigurationManager.missingEntra('colaborador').concat(ConfigurationManager.missingEntra('lector')).filter((v, i, a) => a.indexOf(v) === i);
+    const ent = MCP_ROLES.flatMap(r => ConfigurationManager.missingEntra(r)).filter((v, i, a) => a.indexOf(v) === i);
     if (ent.length) rep.missing.entra = ent;
     Bus.emit('config', { key: '*' }); Bus.emit('models');
     return rep;
@@ -631,7 +649,67 @@ const HttpClient = {
 /* ------------------------------ TokenManager ------------------------------ */
 const SAFETY_MARGIN_MS = 60 * 1000;
 const TokenManager = {
-  cache: { colaborador: null, lector: null },
+  cache: Object.fromEntries(Object.keys(ROLES).map(r => [r, null])),
+  timers: {},
+  STORE_PREFIX: 'tk_', COOKIE_BUDGET: 7000, warnedBudget: false,
+  RENEW_BEFORE_MS: SAFETY_MARGIN_MS + 30 * 1000, // renovación automática 90 s antes de caducar
+  /** Recupera los tokens guardados en cookies (o localStorage si no hay cookies) y programa su renovación. */
+  init() {
+    for (const role of Object.keys(ROLES)) {
+      let raw = ConfigurationManager.store && ConfigurationManager.store.get(this.STORE_PREFIX + role);
+      if (!raw && ConfigurationManager.store !== LocalStore && LocalStore.available()) raw = LocalStore.get(this.STORE_PREFIX + role);
+      const j = raw ? Util.tryJson(raw) : null;
+      if (j && j.x && j.x < Date.now()) { try { LocalStore.remove(this.STORE_PREFIX + role); } catch (_) { } continue; }
+      if (!j || !j.t) continue;
+      const claims = Util.decodeJwt(j.t);
+      const exp = claims && claims.exp ? claims.exp * 1000 : (j.e || null);
+      this.cache[role] = { token: j.t, exp, expSource: claims && claims.exp ? 'Claim «exp» del JWT' : (j.e ? 'expires_in' : null), source: j.s || 'manual', via: j.v || null, obtainedAt: j.o || null, claims, restored: true };
+    }
+    Bus.on('token', (r) => { if (r && ROLES[r]) { this.persist(r); this.schedule(r); } });
+    Object.keys(ROLES).forEach(r => this.schedule(r));
+  },
+  /** Guarda (o elimina) el token de la identidad. La cookie vive hasta 24 h después de la expiración para poder renovarlo al volver. */
+  persist(role) {
+    const st = ConfigurationManager.store; if (!st) return;
+    const e = this.cache[role];
+    try {
+      if (!e || !e.token) { st.remove(this.STORE_PREFIX + role); if (st !== LocalStore && LocalStore.available()) LocalStore.remove(this.STORE_PREFIX + role); return; }
+      const val = JSON.stringify({ t: e.token, s: e.source, v: e.via || undefined, o: e.obtainedAt, e: e.claims && e.claims.exp ? undefined : e.exp || undefined, x: (e.exp || Date.now()) + 86400000 });
+      const maxAge = e.exp ? Math.max(60, Math.round((e.exp - Date.now()) / 1000) + 86400) : 86400;
+      // Las cookies viajan en cada petición al servidor: el router de Heroku limita cada cabecera a 8 KB.
+      // Si guardar el token en cookie superase ~7 KB en total, se guarda en localStorage (mismo navegador, sin envío al servidor).
+      if (st === CookieStore) {
+        st.remove(this.STORE_PREFIX + role); LocalStore.available() && LocalStore.remove(this.STORE_PREFIX + role);
+        const projected = String(document.cookie || '').length + encodeURIComponent(val).length + 64;
+        if (projected > this.COOKIE_BUDGET && LocalStore.available()) {
+          LocalStore.set(this.STORE_PREFIX + role, val);
+          if (!this.warnedBudget) { this.warnedBudget = true; UI.toast('Token guardado en almacenamiento local', `Las cookies superarían ${Math.round(this.COOKIE_BUDGET / 1024)} KB (límite de cabecera del servidor). El token de ${ROLES[role].label} se guarda en localStorage de este navegador.`, 'info', 9000); }
+          return;
+        }
+      }
+      st.set(this.STORE_PREFIX + role, val, maxAge);
+    } catch (er) { console.warn('No se ha podido guardar el token', er); }
+  },
+  /** Programa la renovación automática antes de la expiración (si el servicio de token puede obtenerlo). */
+  schedule(role) {
+    clearTimeout(this.timers[role]); delete this.timers[role];
+    const e = this.cache[role]; if (!e || !e.token || !e.exp) return;
+    const wait = Math.max(5000, e.exp - this.RENEW_BEFORE_MS - Date.now());
+    this.timers[role] = setTimeout(() => this.autoRenew(role), Math.min(wait, 2147483000));
+  },
+  async autoRenew(role) {
+    const e = this.cache[role]; if (!e || !e.token) return;
+    if (e.exp && e.exp - this.RENEW_BEFORE_MS > Date.now()) { this.schedule(role); return; }
+    if (this.backend.state !== 'ok') await this.probeBackend();
+    if (!this.canAuto(role)) { Bus.emit('token', role); return; }
+    try {
+      await this.getToken(role, { force: true });
+      const n = this.cache[role];
+      UI.toast(`Token renovado · ${ROLES[role].label}`, n && n.exp ? `Válido hasta ${Util.fmtDateTime(n.exp)}` : '', 'ok', 3500);
+    } catch (er) { UI.toast(`No se ha podido renovar el token · ${ROLES[role].label}`, er.message, 'warn', 9000); }
+  },
+  /** Tras comprobar el servicio de token: renueva los tokens guardados que hayan caducado. */
+  renewExpired() { Object.keys(ROLES).forEach(r => { const e = this.cache[r]; if (e && e.token && e.exp && e.exp - this.RENEW_BEFORE_MS <= Date.now()) this.autoRenew(r); }); },
   entry(role) { return this.cache[role]; },
   isValid(role) {
     const e = this.cache[role]; if (!e || !e.token) return false;
@@ -676,6 +754,7 @@ const TokenManager = {
       const j = await r.json().catch(() => null);
       if (!r.ok || !j || j.service !== 'entra-token') throw new Error(r.ok ? 'La respuesta no corresponde al servicio de token.' : `HTTP ${r.status}`);
       this.backend = { state: 'ok', cfg: j, at: Date.now(), error: null, url };
+      setTimeout(() => this.renewExpired(), 0);
     } catch (e) {
       this.backend = { state: 'unavailable', cfg: null, at: Date.now(), error: e.message === 'Failed to fetch' || e.name === 'TypeError' ? `No se ha podido contactar con ${url}.` : e.message, url };
     }
@@ -690,9 +769,9 @@ const TokenManager = {
     const has = (srv, key) => srv || (allow && !!String(C.get(key) || '').trim());
     const out = [];
     if (!has(cfg.tenantId, 'entraTenantId')) out.push('Tenant ID');
-    if (!has(cfg.scope, 'entraScope')) out.push('Scope / resource');
-    if (!has(rc.clientId, role === 'lector' ? 'entraClientIdLector' : 'entraClientIdColaborador')) out.push(`Client ID · ${ROLES[role].label}`);
-    if (!has(rc.clientSecret, role === 'lector' ? 'entraSecretLector' : 'entraSecretColaborador')) out.push(`Client Secret · ${ROLES[role].label}`);
+    if (!has(cfg.scope || rc.scope, 'entraScope')) out.push('Scope / resource');
+    if (!has(rc.clientId, credKeys(role).id)) out.push(`Client ID · ${ROLES[role].label}`);
+    if (!has(rc.clientSecret, credKeys(role).secret)) out.push(`Client Secret · ${ROLES[role].label}`);
     return out;
   },
   /** Descripción de dónde están las credenciales del rol. */
@@ -702,7 +781,7 @@ const TokenManager = {
     return rc.clientId && rc.clientSecret ? 'servidor' : (rc.clientId || rc.clientSecret || cfg.tenantId || cfg.scope) ? 'servidor + navegador' : 'navegador';
   },
   canAuto(role) { return this.missingAuto(role).length === 0; },
-  inflight: {}, lastAutoError: { colaborador: null, lector: null },
+  inflight: {}, lastAutoError: Object.fromEntries(Object.keys(ROLES).map(r => [r, null])),
   /** Devuelve el token válido del rol. Nunca reutiliza tokens entre roles.
       Si no hay token válido (o está a menos de 60 s de caducar) y el servicio de token puede obtenerlo, se le solicita.
       Si ese intento falló hace menos de 5 min, sólo se reintenta de forma explícita (force). */
@@ -724,9 +803,9 @@ const TokenManager = {
     const C = ConfigurationManager, cfg = (this.backend.cfg || {}), rc = (cfg.roles && cfg.roles[role]) || {};
     const body = { role };
     if (!cfg.tenantId) body.tenantId = C.get('entraTenantId');
-    if (!cfg.scope) body.scope = C.get('entraScope');
-    if (!rc.clientId) body.clientId = C.get(role === 'lector' ? 'entraClientIdLector' : 'entraClientIdColaborador');
-    if (!rc.clientSecret) body.clientSecret = C.get(role === 'lector' ? 'entraSecretLector' : 'entraSecretColaborador');
+    if (!cfg.scope && !rc.scope) body.scope = C.get('entraScope');
+    if (!rc.clientId) body.clientId = C.get(credKeys(role).id);
+    if (!rc.clientSecret) body.clientSecret = C.get(credKeys(role).secret);
     const fail = (rec, msg) => { this.lastAutoError[role] = { at: Date.now(), msg }; if (rec) ActivityMonitor.finalize(rec, { outcome: 'auth', errorMessage: msg }); Bus.emit('token', role); return new AuthError(msg); };
     let rec, raw;
     try {
@@ -756,7 +835,7 @@ const TokenManager = {
   /** Comando curl equivalente a la petición del script «Before connect» (POST url-encoded). */
   curlCommand(role, os) {
     const C = ConfigurationManager;
-    const p = [['grant_type', C.get('entraGrantType') || 'client_credentials'], ['client_id', C.get(role === 'lector' ? 'entraClientIdLector' : 'entraClientIdColaborador')], ['client_secret', C.get(role === 'lector' ? 'entraSecretLector' : 'entraSecretColaborador')], ['scope', C.get('entraScope')]];
+    const p = [['grant_type', C.get('entraGrantType') || 'client_credentials'], ['client_id', C.get(credKeys(role).id)], ['client_secret', C.get(credKeys(role).secret)], ['scope', C.get('entraScope')]];
     const url = C.tokenEndpoint();
     if (os === 'win') {
       const q = (v) => `"${String(v).replace(/"/g, '\\"')}"`;
