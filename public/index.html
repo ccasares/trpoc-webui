@@ -725,8 +725,10 @@ const ROLES = {
 const MCP_ROLES = ['colaborador', 'lector'];
 const ROLE_USES = { colaborador: 'MCP Tool Explorer', lector: 'MCP Tool Explorer', compras: 'Caso de uso pendiente de definir', ingenieria: 'Caso de uso pendiente de definir' };
 const roleCap = (r) => r.charAt(0).toUpperCase() + r.slice(1);
-/** Claves de configuración del Client ID / Client Secret de una identidad. */
-const credKeys = (role) => ({ id: `entraClientId${roleCap(role)}`, secret: `entraSecret${roleCap(role)}` });
+/** Variables de entorno del servidor (Heroku Config Vars) de cada identidad. */
+const roleEnv = (role) => ({ id: `ENTRA_CLIENT_ID_${role.toUpperCase()}`, secret: `ENTRA_CLIENT_SECRET_${role.toUpperCase()}` });
+/* Campos de Entra ID que antes se guardaban en el navegador: ahora sólo existen en el servidor y se eliminan del almacenamiento local. */
+const OBSOLETE_FIELDS = ['entraTenantId', 'entraTokenEndpoint', 'entraScope', 'entraGrantType', ...Object.keys(ROLES).flatMap(r => [`entraClientId${roleCap(r)}`, `entraSecret${roleCap(r)}`])];
 const MODULES = {
   inicio: { label: 'Inicio', icon: 'home' },
   mcp: { label: 'MCP Tool Explorer', icon: 'tool', color: '#5f7997' },
@@ -762,7 +764,7 @@ const CONFIG_GROUPS = [
   { key: 'gcp', title: 'Google Cloud Agent', icon: 'cloud', desc: 'Agente de Google Cloud (ADK / Agent Engine) expuesto mediante A2A a través de Omni Gateway.' },
   { key: 'llm', title: 'LLM Model Proxies', icon: 'layers', desc: 'Model Proxies de MuleSoft para Semantic Routing y Model Routing.' },
   { key: 'mcp', title: 'MCP Server', icon: 'tool', desc: 'MCP Server de EasyVista protegido mediante Bearer Token de Microsoft Entra ID (identidades Colaborador y Lector).' },
-  { key: 'entra', title: 'Identidades y Entra ID', icon: 'shield', desc: 'Identidades de Microsoft Entra ID (client_credentials) compartidas por todos los casos de uso. Cada identidad tiene su propio token. Los valores configurados en el servidor (Config Vars) tienen prioridad sobre estos.' },
+  { key: 'entra', title: 'Identidades y Entra ID', icon: 'shield', desc: 'Identidades de Microsoft Entra ID (client_credentials) compartidas por todos los casos de uso. Cada identidad tiene su propio token. Tenant, scope y credenciales se configuran sólo en el servidor (variables de entorno de Heroku).' },
   { key: 'http', title: 'Red y tiempos', icon: 'clock', desc: 'Timeouts de las invocaciones HTTP.' }
 ];
 const CONFIG_FIELDS = [
@@ -789,19 +791,7 @@ const CONFIG_FIELDS = [
   { key: 'mcpEndpoint', group: 'mcp', label: 'Endpoint MCP (Streamable HTTP)', type: 'url', persist: true, full: true, def: 'https://large-gateway-pc8vdu.2ky31l-1.deu-c1.eu1.cloudhub.io/easyvistamcpserver/mcp', required: ['mcp'] },
   { key: 'mcpProtocolVersion', group: 'mcp', label: 'Versión MCP propuesta en initialize', persist: true, def: '2025-06-18', type: 'select', options: ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'], hint: 'Versión que el cliente propone. Se utiliza la versión que devuelva el servidor en la respuesta de initialize.' },
   { key: 'mcpDefaultRole', pm: 'agente', group: 'mcp', label: 'Rol inicial (variable «agente»)', type: 'select', options: ['colaborador', 'lector'], def: 'colaborador', persist: true },
-  { key: 'tokenServiceUrl', group: 'entra', label: 'Servicio de token (backend)', persist: true, full: true, def: '/api/token', hint: 'Servicio del servidor de la aplicación (server.js en Heroku) que solicita el token a Entra ID. La página web nunca llama directamente a Entra ID. Ruta relativa al origen de la aplicación o URL absoluta.' },
-  { key: 'entraTenantId', group: 'entra', label: 'Tenant ID de Entra ID', persist: true, placeholder: 'No informado en los ficheros exportados', hint: 'Se envía al servicio de token sólo si el servidor no tiene ENTRA_TENANT_ID configurado. También se usa en el comando curl alternativo.' },
-  { key: 'entraTokenEndpoint', group: 'entra', label: 'Token endpoint', persist: true, full: true, def: 'https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token', hint: 'Sólo para el comando curl alternativo. El servicio de token del servidor utiliza siempre https://login.microsoftonline.com/{tenantId}/oauth2/v2.0/token.' },
-  { key: 'entraScope', group: 'entra', label: 'Scope / resource', persist: true, placeholder: 'p. ej. api://<application-id>/.default', hint: 'No informado en los ficheros exportados.' },
-  { key: 'entraGrantType', group: 'entra', label: 'Grant type', persist: true, def: 'client_credentials', type: 'select', options: ['client_credentials'] },
-  { key: 'entraClientIdColaborador', group: 'entra', label: 'Client ID · Colaborador', persist: true, placeholder: 'No informado en los ficheros exportados' },
-  { key: 'entraSecretColaborador', pm: 'entra_secret_colaborador', group: 'entra', label: 'Client Secret · Colaborador', sensitive: true, secret: true },
-  { key: 'entraClientIdLector', group: 'entra', label: 'Client ID · Lector', persist: true, placeholder: 'No informado en los ficheros exportados' },
-  { key: 'entraSecretLector', pm: 'entra_secret_lector', group: 'entra', label: 'Client Secret · Lector', sensitive: true, secret: true },
-  { key: 'entraClientIdCompras', group: 'entra', label: 'Client ID · Compras', persist: true, placeholder: 'Pendiente' },
-  { key: 'entraSecretCompras', group: 'entra', label: 'Client Secret · Compras', sensitive: true, secret: true },
-  { key: 'entraClientIdIngenieria', group: 'entra', label: 'Client ID · Ingeniería', persist: true, placeholder: 'Pendiente' },
-  { key: 'entraSecretIngenieria', group: 'entra', label: 'Client Secret · Ingeniería', sensitive: true, secret: true },
+  { key: 'tokenServiceUrl', group: 'entra', label: 'Servicio de token (backend)', persist: true, full: true, def: '/api/token', hint: 'Servicio del servidor de la aplicación (server.js en Heroku) que solicita el token a Entra ID. Tenant, scope, Client IDs y Client Secrets se configuran sólo como variables de entorno del servidor. Ruta relativa al origen de la aplicación o URL absoluta.' },
   { key: 'mcpTimeout', group: 'mcp', label: 'Timeout de invocaciones MCP (s)', type: 'number', persist: true, def: 90, min: 5, max: 600 },
 
   { key: 'httpTimeout', group: 'http', label: 'Timeout general (s)', type: 'number', persist: true, def: 90, min: 5, max: 600, hint: 'Se aplica a Copilot Studio, Google Cloud y Agent Cards. Implementado con AbortController.' }
@@ -861,6 +851,8 @@ const ConfigurationManager = {
     if (CookieStore.available()) { this.store = CookieStore; this.storeKind = 'cookie'; }
     else if (LocalStore.available()) { this.store = LocalStore; this.storeKind = 'local'; }
     this.cookiesOk = !!this.store;
+    // Eliminar valores de Entra ID guardados por versiones anteriores (ahora sólo en el servidor)
+    OBSOLETE_FIELDS.forEach(k => { try { CookieStore.remove('c_' + k); } catch (_) { } try { LocalStore.remove('c_' + k); } catch (_) { } });
     if (!this.cookiesOk) return;
         try {
       // Migración única desde el almacenamiento anterior en localStorage
@@ -899,16 +891,7 @@ const ConfigurationManager = {
   missingFor(module) {
     return CONFIG_FIELDS.filter(f => (f.required || []).includes(module) && !String(this.values[f.key] || '').trim());
   },
-  missingEntra(role) {
-    const req = [['entraTokenEndpoint', 'Token endpoint'], ['entraScope', 'Scope / resource'],
-      [credKeys(role).id, `Client ID · ${ROLES[role].label}`],
-      [credKeys(role).secret, `Client Secret · ${ROLES[role].label}`]];
-    const out = req.filter(([k]) => !String(this.values[k] || '').trim()).map(([, l]) => l);
-    if (String(this.values.entraTokenEndpoint || '').includes('{tenantId}') && !String(this.values.entraTenantId || '').trim()) out.unshift('Tenant ID');
-    return out;
-  },
   tokenServiceUrl() { const v = String(this.values.tokenServiceUrl || '/api/token').trim() || '/api/token'; try { return new URL(v, location.href).href; } catch (_) { return v; } },
-  tokenEndpoint() { return String(this.values.entraTokenEndpoint || '').replace('{tenantId}', encodeURIComponent(String(this.values.entraTenantId || '').trim())); },
   addModel(m) { if (!m.id || this.models.some(x => x.id === m.id)) return false; this.models.push(m); this.save(); Bus.emit('models'); return true; },
   removeModel(id) { this.models = this.models.filter(m => m.id !== id); this.save(); Bus.emit('models'); },
   resetPrefs() { try { CookieStore.clearAll(); } catch (_) { } try { LocalStore.clearAll(); localStorage.removeItem(PREFS_KEY); } catch (_) { } },
@@ -994,6 +977,7 @@ const PostmanImporter = {
     (json.values || []).forEach(v => {
       if (v.enabled === false) return;
       const key = vm[v.key];
+      if (/^entra_/i.test(v.key)) { rep.notes.push(`Variable «${v.key}» no importada: las credenciales de Entra ID se configuran sólo como variables de entorno del servidor.`); return; }
       if (!key) { rep.notes.push(`Variable «${v.key}» sin correspondencia (ignorada).`); return; }
       if (String(v.value ?? '').trim() === '') { rep.warnings.push(`Variable «${v.key}» vacía en el entorno.`); return; }
       if (key === 'mcpDefaultRole') {
@@ -1008,8 +992,6 @@ const PostmanImporter = {
   finish(rep) {
     rep.missing = {};
     ['mcp', 'copilot', 'gcp', 'semantic', 'models'].forEach(m => { const miss = ConfigurationManager.missingFor(m); if (miss.length) rep.missing[m] = miss.map(f => f.label); });
-    const ent = MCP_ROLES.flatMap(r => ConfigurationManager.missingEntra(r)).filter((v, i, a) => a.indexOf(v) === i);
-    if (ent.length) rep.missing.entra = ent;
     Bus.emit('config', { key: '*' }); Bus.emit('models');
     return rep;
   }
@@ -1275,7 +1257,6 @@ const TokenManager = {
     if (claims && claims.exp) { exp = claims.exp * 1000; expSource = 'Claim «exp» del JWT'; }
     else if (expDate) { exp = new Date(expDate).getTime(); expSource = 'Indicada manualmente'; if (isNaN(exp)) throw new Error('Fecha de expiración no válida.'); }
     this.cache[role] = { token, exp, expSource, source: 'manual', obtainedAt: Date.now(), claims };
-    if (claims && claims.tid && !ConfigurationManager.get('entraTenantId')) ConfigurationManager.set('entraTenantId', claims.tid);
     Bus.emit('token', role);
     return this.cache[role];
   },
@@ -1304,23 +1285,16 @@ const TokenManager = {
     return this.backend;
   },
   /** Parámetros que faltan para que el servicio de token pueda obtener el token del rol. */
+  /** Variables de entorno del servidor que faltan para obtener el token de la identidad. */
   missingAuto(role) {
     const b = this.backend;
     if (b.state !== 'ok') return [b.state === 'checking' || b.state === 'unknown' ? 'Servicio de token (comprobando…)' : 'Servicio de token disponible'];
-    const C = ConfigurationManager, cfg = b.cfg, allow = cfg.allowBrowserCredentials !== false, rc = (cfg.roles && cfg.roles[role]) || {};
-    const has = (srv, key) => srv || (allow && !!String(C.get(key) || '').trim());
-    const out = [];
-    if (!has(cfg.tenantId, 'entraTenantId')) out.push('Tenant ID');
-    if (!has(cfg.scope || rc.scope, 'entraScope')) out.push('Scope / resource');
-    if (!has(rc.clientId, credKeys(role).id)) out.push(`Client ID · ${ROLES[role].label}`);
-    if (!has(rc.clientSecret, credKeys(role).secret)) out.push(`Client Secret · ${ROLES[role].label}`);
+    const cfg = b.cfg, rc = (cfg.roles && cfg.roles[role]) || {}, ev = roleEnv(role), out = [];
+    if (!cfg.tenantId) out.push('ENTRA_TENANT_ID');
+    if (!cfg.scope && !rc.scope) out.push(`ENTRA_SCOPE (o ENTRA_SCOPE_${role.toUpperCase()})`);
+    if (!rc.clientId) out.push(ev.id);
+    if (!rc.clientSecret) out.push(ev.secret);
     return out;
-  },
-  /** Descripción de dónde están las credenciales del rol. */
-  credentialOrigin(role) {
-    const cfg = this.backend.cfg; if (!cfg) return null;
-    const rc = (cfg.roles && cfg.roles[role]) || {};
-    return rc.clientId && rc.clientSecret ? 'servidor' : (rc.clientId || rc.clientSecret || cfg.tenantId || cfg.scope) ? 'servidor + navegador' : 'navegador';
   },
   canAuto(role) { return this.missingAuto(role).length === 0; },
   inflight: {}, lastAutoError: Object.fromEntries(Object.keys(ROLES).map(r => [r, null])),
@@ -1342,12 +1316,8 @@ const TokenManager = {
   /** Solicita el token al servicio de token del servidor (POST JSON). El servidor hace el canje client_credentials con Entra ID.
       Sólo se envían los parámetros que el servidor no tiene configurados. */
   async fetchClientCredentials(role) {
-    const C = ConfigurationManager, cfg = (this.backend.cfg || {}), rc = (cfg.roles && cfg.roles[role]) || {};
-    const body = { role };
-    if (!cfg.tenantId) body.tenantId = C.get('entraTenantId');
-    if (!cfg.scope && !rc.scope) body.scope = C.get('entraScope');
-    if (!rc.clientId) body.clientId = C.get(credKeys(role).id);
-    if (!rc.clientSecret) body.clientSecret = C.get(credKeys(role).secret);
+    const C = ConfigurationManager;
+    const body = { role }; // sólo la identidad: tenant, scope y credenciales residen en el servidor
     const fail = (rec, msg) => { this.lastAutoError[role] = { at: Date.now(), msg }; if (rec) ActivityMonitor.finalize(rec, { outcome: 'auth', errorMessage: msg }); Bus.emit('token', role); return new AuthError(msg); };
     let rec, raw;
     try {
@@ -1355,7 +1325,6 @@ const TokenManager = {
         module: 'mcp', operation: 'Servicio de token · Entra ID (client_credentials)', role, method: 'POST', url: C.tokenServiceUrl(),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), timeoutMs: 30000, credentials: 'same-origin',
         onRaw: (t) => { raw = Util.tryJson(t); },
-        redactRequestBody: (x) => x.replace(/("clientSecret"\s*:\s*")[^"]*"/, '$1$CLIENT_SECRET"'),
         redactResponse: (t) => t.replace(/("(access_token|refresh_token|id_token)"\s*:\s*")[^"]+"/g, '$1••••••(oculto)"')
       });
     } catch (e) {
@@ -1374,18 +1343,6 @@ const TokenManager = {
     Bus.emit('token', role);
     return token;
   },
-  /** Comando curl equivalente a la petición del script «Before connect» (POST url-encoded). */
-  curlCommand(role, os) {
-    const C = ConfigurationManager;
-    const p = [['grant_type', C.get('entraGrantType') || 'client_credentials'], ['client_id', C.get(credKeys(role).id)], ['client_secret', C.get(credKeys(role).secret)], ['scope', C.get('entraScope')]];
-    const url = C.tokenEndpoint();
-    if (os === 'win') {
-      const q = (v) => `"${String(v).replace(/"/g, '\\"')}"`;
-      return `curl.exe -s -X POST ${q(url)} -H "Content-Type: application/x-www-form-urlencoded" ${p.map(([k, v]) => `--data-urlencode ${q(`${k}=${v}`)}`).join(' ')} | clip`;
-    }
-    const q = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
-    return `curl -s -X POST ${q(url)} -H 'Content-Type: application/x-www-form-urlencoded' ${p.map(([k, v]) => `--data-urlencode ${q(`${k}=${v}`)}`).join(' ')} | ${os === 'linux' ? 'xclip -selection clipboard' : 'pbcopy'}`;
-  },
   /** Carga la respuesta JSON de Entra ID (o un token suelto). */
   loadResponse(role, text) {
     const raw = String(text || '').trim();
@@ -1395,7 +1352,7 @@ const TokenManager = {
       if (j.error) throw new Error(`Entra ID ha devuelto un error: ${j.error}${j.error_description ? ' — ' + String(j.error_description).split(/\r?\n|Trace ID/)[0] : ''}`);
       if (!j.access_token) throw new Error('La respuesta JSON no contiene access_token.');
       const exp = j.expires_in ? new Date(Date.now() + Number(j.expires_in) * 1000).toISOString() : null;
-      const e = this.setManual(role, j.access_token, exp); e.source = 'curl'; Bus.emit('token', role); return e;
+      const e = this.setManual(role, j.access_token, exp); e.source = 'json'; Bus.emit('token', role); return e;
     }
     if (/^[\w-]+\.[\w-]+\.[\w-]*$/.test(raw.replace(/^Bearer\s+/i, ''))) return this.setManual(role, raw);
     throw new Error('No se reconoce el contenido: pegue la respuesta JSON de Entra ID o un access token (JWT).');
@@ -2460,13 +2417,13 @@ const MCPView = {
     const connLabel = { disconnected: 'Desconectado', connecting: 'Conectando…', connected: 'Conectado', error: 'Error' }[s.state];
     this.tiles.replaceChildren(
       tile('Rol activo', ROLES[role].label, `Token y sesión independientes`, role === 'lector' ? 'ok' : 'ok'),
-      tile('Autenticación', st.label, e ? `Origen: ${e.source === 'curl' ? 'Entra ID · comando curl' : e.source === 'client_credentials' ? 'Entra ID · servicio de token' : 'token cargado manualmente'}` : 'Cargue un token o configure Entra ID', st.cls || ''),
+      tile('Autenticación', st.label, e ? `Origen: ${e.source === 'client_credentials' ? 'Entra ID · servicio de token' : 'token cargado manualmente'}` : 'Pulse «Gestionar token»', st.cls || ''),
       tile('Expiración del token', e && e.exp ? Util.fmtDateTime(e.exp) : '—', e && e.exp ? `Restante: ${Util.fmtDuration((e.exp - Date.now()) / 1000)} · renovación automática 90 s antes` : (e ? 'Expiración desconocida' : '—'), e && e.exp ? (st.state === 'valid' ? 'ok' : st.state === 'expiring' ? 'warn' : 'err') : ''),
       tile('Conexión MCP', connLabel, s.state === 'connected' ? `Protocolo ${s.protocolVersion || '—'} · Sesión ${s.sessionId ? Util.trunc(s.sessionId, 22) : (s.sessionHeaderVisible === false ? 'sin Mcp-Session-Id' : '—')}` : (s.error ? Util.trunc(s.error, 90) : 'Pulse Conectar para inicializar'), s.state === 'connected' ? 'ok' : s.state === 'connecting' ? 'busy' : s.state === 'error' ? 'err' : ''));
   },
   refreshNotices() {
     const role = this.role; const out = [];
-    if (!TokenManager.isValid(role)) out.push(h('div', { class: 'notice info', icon: 'info' }, h('div', null, h('p', null, h('b', { text: `Se necesita un access token para el rol ${ROLES[role].label}. ` }), h('span', { text: 'Pulse «Gestionar token»: el servicio de token del servidor lo solicita a Entra ID y, si no es posible, se ofrece el comando curl de la identidad activa para ejecutarlo en el Terminal y cargar la respuesta con un clic. El token se guarda en cookies locales y se renueva automáticamente antes de caducar.' })), ConfigurationManager.missingEntra(role).length ? h('p', { class: 'small', text: `Parámetros pendientes en Configuración → Identidades y Entra ID: ${ConfigurationManager.missingEntra(role).join(', ')}.` }) : null)));
+    if (!TokenManager.isValid(role)) out.push(h('div', { class: 'notice info', icon: 'info' }, h('div', null, h('p', null, h('b', { text: `Se necesita un access token para el rol ${ROLES[role].label}. ` }), h('span', { text: 'Pulse «Gestionar token»: el servicio de token del servidor lo solicita a Entra ID con las credenciales de sus variables de entorno. El token se guarda en cookies locales y se renueva automáticamente antes de caducar.' })), TokenManager.backend.state === 'ok' && TokenManager.missingAuto(role).length ? h('p', { class: 'small', text: `Variables de entorno pendientes en el servidor: ${TokenManager.missingAuto(role).join(', ')}.` }) : null)));
     const s = MCPClient.session(role);
     if (s.state === 'connected' && s.sessionHeaderVisible === false) out.push(h('div', { class: 'notice warn', icon: 'info' }, h('div', { text: 'El servidor no ha devuelto la cabecera Mcp-Session-Id o el gateway no la expone mediante Access-Control-Expose-Headers. Si el servidor utiliza sesiones, añada «Mcp-Session-Id» a las cabeceras expuestas en la política CORS.' })));
     if (s.versionWarning) out.push(h('div', { class: 'notice warn', icon: 'alert' }, h('div', { text: s.versionWarning })));
@@ -2479,7 +2436,7 @@ const MCPView = {
   },
   async disconnect() { await MCPClient.disconnect(this.role); UI.toast('Sesión MCP cerrada', ROLES[this.role].label, 'info', 2500); },
   /** POST url-encoded al Token endpoint con grant_type, client_id, client_secret y scope de la identidad activa. */
-  /** Solicita el token al servicio de token del servidor; si no es posible, abre el flujo alternativo con curl. */
+  /** Solicita el token al servicio de token del servidor; si no es posible, abre el panel del token (carga manual). */
   async fetchToken() {
     const role = this.role;
     UI.busy(this.tokenBtn, true, 'Solicitando token…');
@@ -2487,14 +2444,14 @@ const MCPView = {
       if (TokenManager.backend.state !== 'ok') await TokenManager.probeBackend();
       const miss = TokenManager.missingAuto(role);
       if (miss.length) {
-        UI.toast(TokenManager.backend.state === 'ok' ? 'Faltan parámetros de Entra ID' : 'Servicio de token no disponible', TokenManager.backend.state === 'ok' ? `Configúrelos en el servidor (Config Vars) o en Configuración → Identidades y Entra ID: ${miss.join(', ')}.` : `${TokenManager.backend.error || ''} Se abre la alternativa con comando curl.`, 'warn', 10000);
+        UI.toast(TokenManager.backend.state === 'ok' ? 'Faltan variables de entorno en el servidor' : 'Servicio de token no disponible', TokenManager.backend.state === 'ok' ? `Defina en Heroku (Config Vars): ${miss.join(', ')}.` : (TokenManager.backend.error || ''), 'warn', 10000);
         this.tokenModal(role); return;
       }
       await TokenManager.getToken(role, { force: true });
       const e = TokenManager.entry(role);
       UI.toast(`Token obtenido · ${ROLES[role].label}`, e && e.exp ? `Válido hasta ${Util.fmtDateTime(e.exp)}` : 'Expiración no informada', 'ok', 5000);
     } catch (er) {
-      UI.toast('No se ha podido obtener el token', 'Se abre la alternativa con comando curl. ' + er.message, 'warn', 12000);
+      UI.toast('No se ha podido obtener el token', er.message, 'warn', 12000);
       this.tokenModal(role);
     } finally { UI.busy(this.tokenBtn, false); this.refreshStatus(); }
   },
@@ -2808,16 +2765,16 @@ const JwtViewer = {
 /* Tabla de identidades y tokens (todas las identidades, todos los casos de uso) */
 function TokensTable() {
   const box = h('div', { class: 'stack' });
-  const srcLabel = (e) => e.source === 'curl' ? 'Comando curl' : e.source === 'client_credentials' ? `Servicio de token${e.via === 'server' ? ' (credenciales del servidor)' : ''}` : 'Manual';
+  const srcLabel = (e) => e.source === 'client_credentials' ? `Servicio de token` : e.source === 'curl' || e.source === 'json' ? 'Respuesta de Entra ID cargada manualmente' : 'Manual';
   const paint = () => {
     const b = TokenManager.backend;
     box.replaceChildren(
-      h('div', { class: `notice ${b.state === 'ok' ? 'ok' : b.state === 'unavailable' ? 'warn' : 'info'}`, icon: b.state === 'ok' ? 'check' : 'info' }, h('div', { text: b.state === 'ok' ? `Servicio de token disponible (${b.url.replace(/\/config$/, '')}). Los tokens se renuevan automáticamente 90 s antes de caducar.` : b.state === 'unavailable' ? `Servicio de token no disponible: ${b.error || ''} Los tokens guardados siguen siendo utilizables hasta su expiración; para obtener nuevos use el comando curl («Gestionar»).` : 'Comprobando el servicio de token…' })),
+      h('div', { class: `notice ${b.state === 'ok' ? 'ok' : b.state === 'unavailable' ? 'warn' : 'info'}`, icon: b.state === 'ok' ? 'check' : 'info' }, h('div', { text: b.state === 'ok' ? `Servicio de token disponible (${b.url.replace(/\/config$/, '')}). Los tokens se renuevan automáticamente 90 s antes de caducar.` : b.state === 'unavailable' ? `Servicio de token no disponible: ${b.error || ''} Los tokens guardados siguen siendo utilizables hasta su expiración.` : 'Comprobando el servicio de token…' })),
       h('div', { class: 'grid g2' }, Object.values(ROLES).map(r => {
         const st = TokenManager.status(r.key), e = st.e, miss = TokenManager.missingAuto(r.key);
         const getBtn = h('button', { class: 'btn btn-primary btn-sm', icon: 'key', disabled: !TokenManager.canAuto(r.key), title: miss.length ? `Faltan: ${miss.join(', ')}` : 'Solicitar al servicio de token' }, e ? 'Renovar' : 'Obtener');
         getBtn.addEventListener('click', async () => { UI.busy(getBtn, true, '…'); try { await TokenManager.getToken(r.key, { force: true }); UI.toast(`Token obtenido · ${r.label}`, '', 'ok', 2500); } catch (er) { UI.toast(`No se ha podido obtener el token · ${r.label}`, er.message, 'err', 10000); } finally { if (getBtn.isConnected) UI.busy(getBtn, false); } });
-        const cred = miss.length ? (b.state === 'ok' ? `Faltan: ${miss.join(', ')}` : '—') : `Completas (${TokenManager.credentialOrigin(r.key)})`;
+        const cred = miss.length ? (b.state === 'ok' ? `Faltan en el servidor: ${miss.join(', ')}` : '—') : 'Configuradas en el servidor';
         return h('div', { class: 'card card-pad stack', style: { gap: '10px' } },
           h('div', { class: 'row' }, h('span', { icon: r.icon, style: { color: 'var(--tr-slate)', display: 'flex' } }), h('b', { class: 'grow', style: { fontWeight: 500, fontSize: '15px' }, text: r.label }),
             h('span', { class: 'row', style: { gap: '6px' } }, h('span', { class: `dot ${st.cls}` }), h('span', { class: 'small', text: st.label }))),
@@ -2842,44 +2799,30 @@ function TokensTable() {
 /* Panel de token reutilizable (MCP y Configuración) */
 function TokenPanel(role) {
   const wrap = h('div', { class: 'stack' });
-  const detectOs = () => /Win/i.test(navigator.platform || navigator.userAgent) ? 'win' : /Linux/i.test(navigator.platform || '') ? 'linux' : 'mac';
-  let os = detectOs();
   const paint = () => {
-    const st = TokenManager.status(role); const e = st.e; const miss = ConfigurationManager.missingEntra(role);
+    const st = TokenManager.status(role); const e = st.e;
     const claims = e && e.claims ? ['aud', 'iss', 'tid', 'appid', 'azp', 'roles', 'scp', 'iat', 'nbf', 'exp'].filter(k => e.claims[k] !== undefined) : [];
     const ta = h('textarea', { class: 'textarea code', rows: 3, placeholder: 'Pegue aquí la respuesta JSON de Entra ID ({"token_type":"Bearer","expires_in":…,"access_token":"…"}) o un access token', spellcheck: 'false', autocomplete: 'off' });
-    const load = (text) => { try { const en = TokenManager.loadResponse(role, text); UI.toast(`Token cargado · ${ROLES[role].label}`, en.exp ? `Válido hasta ${Util.fmtDateTime(en.exp)}` : 'Expiración desconocida: se usará hasta recibir un 401', 'ok', 5000); if (en.exp && en.exp < Date.now()) UI.toast('Atención: el token ya ha caducado', '', 'warn'); try { navigator.clipboard && navigator.clipboard.writeText(''); } catch (_) { } } catch (er) { UI.toast('No se ha podido cargar el token', er.message, 'err', 9000); } };
-    const pasteBtn = h('button', { class: 'btn btn-primary', icon: 'download', onclick: async () => {
-      let text = '';
-      try { text = await navigator.clipboard.readText(); } catch (_) { UI.toast('El navegador no permite leer el portapapeles', 'Pegue la respuesta en el campo inferior (Ctrl/⌘ + V) y pulse «Cargar».', 'warn', 8000); ta.focus(); return; }
-      load(text);
-    } }, '2 · Cargar respuesta del portapapeles');
-    const copyBtn = h('button', { class: 'btn btn-accent', icon: 'terminal', disabled: !!miss.length, onclick: () => { Util.copy(TokenManager.curlCommand(role, os)); UI.toast('Comando copiado', os === 'win' ? 'Péguelo en Símbolo del sistema o PowerShell y pulse Intro. La respuesta quedará en el portapapeles.' : 'Péguelo en el Terminal y pulse Intro. La respuesta quedará en el portapapeles.', 'info', 7000); } }, '1 · Copiar comando curl');
-    const osSeg = h('div', { class: 'seg' }, [['mac', 'macOS'], ['win', 'Windows'], ['linux', 'Linux']].map(([k, l]) => h('button', { type: 'button', class: os === k ? 'on' : '', onclick: () => { os = k; paint(); } }, l)));
-    const masked = miss.length ? null : TokenManager.curlCommand(role, os).replace(/(client_secret=)[^'"]+/, '$1••••••');
-    const backendRow = () => {
-      const b = TokenManager.backend, m = TokenManager.missingAuto(role), orig = TokenManager.credentialOrigin(role);
-      const recheck = h('button', { class: 'btn btn-ghost btn-sm', icon: 'refresh', onclick: () => TokenManager.probeBackend() }, 'Comprobar');
-      if (b.state !== 'ok') return h('div', { class: `notice ${b.state === 'unavailable' ? 'warn' : 'info'}`, icon: b.state === 'unavailable' ? 'alert' : 'info' }, h('div', null, h('p', null, h('b', { text: 'Servicio de token: ' }), h('span', { text: b.state === 'unavailable' ? `no disponible. ${b.error || ''}` : 'comprobando…' })), h('div', { class: 'row mt-s' }, recheck)));
-      return h('div', { class: `notice ${m.length ? 'warn' : 'ok'}`, icon: m.length ? 'alert' : 'check' }, h('div', null,
-        h('p', null, h('b', { text: 'Servicio de token disponible' }), h('span', { text: ` · ${b.url.replace(/\/config$/, '')} · credenciales: ${orig}` })),
-        m.length ? h('p', null, h('span', { text: `Faltan (configúrelos como Config Vars del servidor o en Configuración → Identidades y Entra ID): ${m.join(', ')}. ` }), h('a', { href: '#/config', text: 'Abrir Configuración →' })) : null,
+    const load = (text) => { try { const en = TokenManager.loadResponse(role, text); UI.toast(`Token cargado · ${ROLES[role].label}`, en.exp ? `Válido hasta ${Util.fmtDateTime(en.exp)}` : 'Expiración desconocida: se usará hasta recibir un 401', 'ok', 5000); if (en.exp && en.exp < Date.now()) UI.toast('Atención: el token ya ha caducado', '', 'warn'); } catch (er) { UI.toast('No se ha podido cargar el token', er.message, 'err', 9000); } };
+    const b = TokenManager.backend, m = TokenManager.missingAuto(role);
+    const recheck = h('button', { class: 'btn btn-ghost btn-sm', icon: 'refresh', onclick: () => TokenManager.probeBackend() }, 'Comprobar');
+    const backendRow = b.state !== 'ok'
+      ? h('div', { class: `notice ${b.state === 'unavailable' ? 'warn' : 'info'}`, icon: b.state === 'unavailable' ? 'alert' : 'info' }, h('div', null, h('p', null, h('b', { text: 'Servicio de token: ' }), h('span', { text: b.state === 'unavailable' ? `no disponible. ${b.error || ''}` : 'comprobando…' })), h('div', { class: 'row mt-s' }, recheck)))
+      : h('div', { class: `notice ${m.length ? 'warn' : 'ok'}`, icon: m.length ? 'alert' : 'check' }, h('div', null,
+        h('p', null, h('b', { text: 'Servicio de token disponible' }), h('span', { text: ` · ${b.url.replace(/\/config$/, '')}` })),
+        m.length ? h('p', { text: `Variables de entorno pendientes en el servidor (Heroku Config Vars): ${m.join(', ')}.` }) : h('p', { class: 'small', text: 'Tenant, scope y credenciales de esta identidad configurados en el servidor.' }),
         h('div', { class: 'row mt-s' }, recheck)));
-    };
+    const getBtn = h('button', { class: 'btn btn-primary', icon: 'key', disabled: !TokenManager.canAuto(role), title: 'El servidor de la aplicación solicita el token a Entra ID (client_credentials)' }, e ? 'Renovar token' : 'Solicitar token');
+    getBtn.addEventListener('click', async () => { UI.busy(getBtn, true, 'Solicitando…'); try { await TokenManager.getToken(role, { force: true }); UI.toast(`Token obtenido · ${ROLES[role].label}`, '', 'ok'); } catch (er) { UI.toast('Solicitud fallida', er.message, 'err', 12000); } finally { if (getBtn.isConnected) UI.busy(getBtn, false); } });
     wrap.replaceChildren(
-      h('div', { class: 'row' }, h('span', { class: `dot ${st.cls}` }), h('b', { style: { fontWeight: 500 }, text: st.label }), e ? h('span', { class: 'tag', text: e.source === 'curl' ? 'Obtenido con curl' : e.source === 'client_credentials' ? `Servicio de token${e.via === 'server' ? ' · credenciales del servidor' : ''}` : 'Manual' }) : null, e && e.exp ? h('span', { class: 'tag slate', text: `Expira: ${Util.fmtDateTime(e.exp)}` }) : null, e ? h('button', { class: 'btn btn-ghost btn-sm', icon: 'json', onclick: () => JwtViewer.open(role) }, 'Ver JWT (JSON)') : null),
+      h('div', { class: 'row' }, h('span', { class: `dot ${st.cls}` }), h('b', { style: { fontWeight: 500 }, text: st.label }), e ? h('span', { class: 'tag', text: e.source === 'client_credentials' ? `Servicio de token` : e.source === 'curl' || e.source === 'json' ? 'Respuesta de Entra ID cargada manualmente' : 'Manual' }) : null, e && e.exp ? h('span', { class: 'tag slate', text: `Expira: ${Util.fmtDateTime(e.exp)}` }) : null, e ? h('button', { class: 'btn btn-ghost btn-sm', icon: 'json', onclick: () => JwtViewer.open(role) }, 'Ver JWT (JSON)') : null),
       claims.length ? h('details', { class: 'panel' }, h('summary', null, h('span', { class: 'small', text: 'Claims del token (sólo informativos)' })), h('div', { class: 'panel-body' }, h('dl', { class: 'kv small mt-s' }, claims.map(k => [h('dt', { text: k }), h('dd', { class: 'mono', text: Array.isArray(e.claims[k]) ? e.claims[k].join(', ') : (['iat', 'nbf', 'exp'].includes(k) ? `${e.claims[k]} (${Util.fmtDateTime(e.claims[k] * 1000)})` : String(e.claims[k])) })])))) : null,
-      backendRow(),
-      h('div', { class: 'row' }, (() => { const b = h('button', { class: 'btn btn-primary btn-sm', icon: 'key', disabled: !TokenManager.canAuto(role), title: 'El servidor de la aplicación solicita el token a Entra ID (client_credentials)' }, 'Solicitar al servicio de token'); b.addEventListener('click', async () => { UI.busy(b, true, 'Solicitando…'); try { await TokenManager.getToken(role, { force: true }); UI.toast(`Token obtenido · ${ROLES[role].label}`, '', 'ok'); } catch (er) { UI.toast('Solicitud directa fallida', er.message, 'err', 12000); } finally { if (b.isConnected) UI.busy(b, false); } }); return b; })(),
+      backendRow,
+      h('div', { class: 'row' }, getBtn,
         TokenManager.lastAutoError[role] ? h('span', { class: 'small', style: { color: 'var(--err)' }, text: `Último intento: ${Util.fmtTime(TokenManager.lastAutoError[role].at)} · ${TokenManager.lastAutoError[role].msg}` }) : null),
-      h('div', { class: 'card card-pad stack', style: { background: 'var(--soft)' } },
-        h('div', { class: 'row' }, h('b', { class: 'grow', style: { fontWeight: 500 }, text: `Alternativa: comando curl · ${ROLES[role].label}` }), osSeg),
-        miss.length ? h('div', { class: 'notice warn', icon: 'alert' }, h('div', null, h('p', { text: `Complete en Configuración → Identidades y Entra ID: ${miss.join(', ')}.` }), h('p', null, h('a', { href: '#/config', text: 'Abrir Configuración →' })))) : jsonPre(masked, 'raw'),
-        h('div', { class: 'small muted', text: 'Paso 1: copie el comando y ejecútelo en el Terminal (POST url-encoded al Token endpoint con grant_type, client_id, client_secret y scope). Paso 2: la respuesta queda en el portapapeles; cárguela con el segundo botón.' }),
-        h('div', { class: 'row' }, copyBtn, pasteBtn)),
-      h('details', { class: 'panel' }, h('summary', null, h('span', { class: 'small', text: 'Pegar la respuesta o un token manualmente' })), h('div', { class: 'panel-body stack' }, h('div', { class: 'mt-s' }, ta), h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'upload', onclick: () => load(ta.value) }, 'Cargar')))),
-      h('div', { class: 'row' }, h('button', { class: 'btn btn-danger btn-sm', icon: 'trash', disabled: !e, onclick: () => { TokenManager.invalidate(role); MCPClient.sessions[role] = MCPClient.newSession(); Bus.emit('mcp', role); paint(); } }, 'Invalidar token')),
-      h('div', { class: 'notice info', icon: 'info' }, h('div', { text: '«Gestionar token» solicita el token al servicio de token del servidor de la aplicación, que realiza el canje client_credentials con Microsoft Entra ID. La página web nunca llama directamente a Entra ID. Las credenciales pueden residir en el servidor (Config Vars) o enviarse desde la configuración del navegador. Como alternativa, el comando curl se ejecuta en el Terminal. Cada identidad tiene su propio token, que se guarda en cookies locales hasta su expiración y se renueva automáticamente antes de caducar. El comando copiado contiene el client_secret: no lo comparta.' })));
+      h('details', { class: 'panel' }, h('summary', null, h('span', { class: 'small', text: 'Cargar manualmente un token o la respuesta JSON de Entra ID' })), h('div', { class: 'panel-body stack' }, h('div', { class: 'mt-s' }, ta), h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'upload', onclick: () => load(ta.value) }, 'Cargar')))),
+      h('div', { class: 'row' }, h('button', { class: 'btn btn-danger btn-sm', icon: 'trash', disabled: !e, onclick: () => { TokenManager.invalidate(role); if (MCP_ROLES.includes(role)) { MCPClient.sessions[role] = MCPClient.newSession(); Bus.emit('mcp', role); } paint(); } }, 'Invalidar token')),
+      h('div', { class: 'notice info', icon: 'info' }, h('div', { text: 'El servicio de token del servidor realiza el canje client_credentials con Microsoft Entra ID usando sus variables de entorno (ENTRA_TENANT_ID, ENTRA_SCOPE, ENTRA_CLIENT_ID_<ROL>, ENTRA_CLIENT_SECRET_<ROL>). La página web no conoce ni almacena las credenciales y nunca llama directamente a Entra ID. Cada identidad tiene su propio token, que se guarda en cookies locales hasta su expiración y se renueva automáticamente antes de caducar.' })));
     hydrateIcons(wrap);
   };
   paint();
@@ -3466,10 +3409,10 @@ const ConfigView = {
       !ConfigurationManager.cookiesOk ? h('div', { class: 'notice warn', icon: 'alert' }, h('div', { text: 'El navegador no permite ni cookies ni almacenamiento local en este contexto: la configuración no se guardará entre sesiones.' })) : null,
       ConfigurationManager.storeKind === 'local' ? h('div', { class: 'notice info', icon: 'info' }, h('div', { text: 'El fichero está abierto en local (doble clic / file://) y el navegador no admite cookies en ese caso. La configuración se guarda en el almacenamiento local del navegador (localStorage). Si se sirve el HTML por http(s), se utilizarán cookies.' })) : null,
       h('ul', { class: 'small', style: { margin: 0, paddingLeft: '1.2em' } }, [
-        ConfigurationManager.storeKind === 'local' ? 'Configuración completa (incluidos client_id, client_secret y Client Secrets de Entra ID): localStorage del navegador, claves «traf_*». En Chrome, todas las páginas abiertas como fichero local comparten este almacenamiento.' : 'Configuración completa (incluidos client_id, client_secret y Client Secrets de Entra ID): cookies locales «traf_*», SameSite=Strict, Secure en HTTPS, caducidad 180 días. Las cookies se envían al servidor que aloja este HTML (no a los endpoints de MuleSoft).',
+        ConfigurationManager.storeKind === 'local' ? 'Configuración completa (incluidos client_id y client_secret del gateway): localStorage del navegador, claves «traf_*». En Chrome, todas las páginas abiertas como fichero local comparten este almacenamiento.' : 'Configuración completa (incluidos client_id y client_secret del gateway): cookies locales «traf_*», SameSite=Strict, Secure en HTTPS, caducidad 180 días. Las cookies se envían al servidor que aloja este HTML (no a los endpoints de MuleSoft).',
         'Los datos se guardan sin cifrar en el perfil del navegador: en equipos compartidos, elimine la configuración al terminar la demostración.',
         ConfigurationManager.storeKind === 'local' ? 'Access tokens de Entra ID: localStorage (claves «traf_tk_*»), hasta 24 h después de su expiración; se renuevan automáticamente. Historial de actividad y conversaciones: sólo en memoria.' : 'Access tokens de Entra ID: cookies locales «traf_tk_*» (SameSite=Strict), que caducan 24 h después del token; se renuevan automáticamente antes de caducar. Historial de actividad y conversaciones: sólo en memoria.',
-        'Las credenciales se enmascaran en el inspector, en los comandos curl y en las exportaciones.'].map(t => h('li', { text: t }))),
+        'Las credenciales de Entra ID (tenant, scope, Client IDs y Client Secrets) sólo existen como variables de entorno del servidor; nunca llegan al navegador.', 'Las credenciales del gateway se enmascaran en el inspector, en los comandos curl y en las exportaciones.'].map(t => h('li', { text: t }))),
       h('div', null, h('button', { class: 'btn btn-danger btn-sm', icon: 'trash', onclick: async () => { if (await UI.confirm('Restablecer preferencias', h('p', { text: 'Se eliminará toda la configuración guardada en este navegador (cookies y almacenamiento local, incluidos los secretos). La configuración en memoria se mantiene hasta recargar la página.' }), 'Eliminar', true)) { ConfigurationManager.resetPrefs(); UI.toast('Configuración guardada eliminada', '', 'ok'); } } }, 'Eliminar configuración guardada'))));
     const ei = CONFIG_GROUPS.findIndex(g => g.key === 'entra') + 1;
     this.content.replaceChildren(importSec, ...groups.slice(0, ei), tokens, ...groups.slice(ei), models, cors, storage);
@@ -3514,8 +3457,6 @@ const ConfigView = {
     if (!this.missingBox) return;
     const names = { mcp: 'MCP', copilot: 'Copilot Studio', gcp: 'Google Cloud', semantic: 'Semantic Routing', models: 'Model Routing' };
     const rows = Object.keys(names).map(k => [names[k], ConfigurationManager.missingFor(k).map(f => f.label)]);
-    const ent = MCP_ROLES.flatMap(r => ConfigurationManager.missingEntra(r)).filter((v, i, a) => a.indexOf(v) === i);
-    rows.push(['Entra ID · comando curl (MCP, opcional)', ent]);
     this.missingBox.replaceChildren(h('div', null, h('div', { class: 'flabel', text: 'Parámetros pendientes por caso de uso' }), h('dl', { class: 'kv mt-s' }, rows.map(([k, m]) => [h('dt', { text: k }), h('dd', null, m.length ? m.map(x => h('span', { class: 'tag warn', style: { marginRight: '4px' }, text: x })) : h('span', { class: 'tag ok', text: 'Completo' }))]))));
   },
   paintModels() {

@@ -77,11 +77,11 @@ Los tokens de Entra ID no están ligados a un caso de uso concreto. Cada identid
 |---|---|
 | `GET /api/health` | Comprobación de estado (sin autenticación). |
 | `GET /api/token/config` | Indica qué parámetros tiene el servidor configurados (sólo booleanos, nunca valores). |
-| `POST /api/token` | Cuerpo JSON `{ "role": "colaborador" \| "lector" \| "compras" \| "ingenieria", "tenantId"?, "scope"?, "clientId"?, "clientSecret"? }`. Devuelve `{ token_type, expires_in, access_token, credentialSource }` o el error de Entra ID. |
+| `POST /api/token` | Cuerpo JSON `{ "role": "colaborador" \| "lector" \| "compras" \| "ingenieria" }`. Devuelve `{ token_type, expires_in, access_token, credentialSource }` o el error de Entra ID. Si faltan variables de entorno, responde 400 con la lista (`missing`). |
 
 Comportamiento:
 
-- **Prioridad:** los valores de las variables de entorno del servidor tienen prioridad. Los que falten pueden enviarse desde la configuración del navegador; esto se desactiva con `ALLOW_BROWSER_CREDENTIALS=false`. La web sólo envía lo que el servidor no tiene.
+- **Credenciales sólo en el servidor:** tenant, scope, Client IDs y Client Secrets se leen exclusivamente de las variables de entorno. La página web no los pide ni los almacena; sólo envía la identidad (`role`). `ALLOW_BROWSER_CREDENTIALS=true` (por defecto `false`) permite además enviarlos en el cuerpo de la petición, para pruebas con `curl`.
 - **Destino fijo:** el token siempre se pide a `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token`. El servidor no reenvía peticiones a otros destinos.
 - **Origen:** sólo se aceptan llamadas del mismo origen que la aplicación o de `ALLOWED_ORIGINS`.
 - **Límites:** máximo de solicitudes por IP (`TOKEN_RATE_LIMIT_PER_MIN`, por defecto 30) y timeout de 20 s hacia Entra ID.
@@ -90,7 +90,7 @@ Comportamiento:
 
 > ⚠️ Si configura secretos en el servidor, **active Basic Auth**. Si no lo hace, cualquiera que conozca la URL podrá obtener tokens de esas identidades.
 
-Si el servicio de token no está disponible, «Gestionar token» ofrece como alternativa el comando `curl` para ejecutarlo en el Terminal y cargar la respuesta con un clic.
+Si el servicio de token no está disponible, «Gestionar token» permite cargar manualmente un access token o la respuesta JSON de Entra ID.
 
 ## Seguridad
 

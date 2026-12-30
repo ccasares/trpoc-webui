@@ -65,8 +65,8 @@
       "required": false
     },
     "ALLOW_BROWSER_CREDENTIALS": {
-      "description": "true/false: aceptar credenciales enviadas desde la configuración del navegador",
-      "value": "true",
+      "description": "false (recomendado): credenciales sólo desde variables de entorno. true: aceptar también credenciales en el cuerpo de POST /api/token (la web nunca las envía)",
+      "value": "false",
       "required": false
     }
   }

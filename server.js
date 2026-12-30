@@ -16,7 +16,9 @@ const env = process.env;
 const PORT = Number(env.PORT) || 3000;
 const ROLES = ['colaborador', 'lector', 'compras', 'ingenieria'];
 const AUTHORITY = (env.ENTRA_AUTHORITY_HOST || 'https://login.microsoftonline.com').replace(/\/+$/, '');
-const ALLOW_BROWSER_CREDENTIALS = String(env.ALLOW_BROWSER_CREDENTIALS || 'true').toLowerCase() !== 'false';
+// La web sólo envía «role». Con ALLOW_BROWSER_CREDENTIALS=true el servicio acepta además tenantId/scope/clientId/clientSecret en el cuerpo
+// (p. ej. pruebas con curl). Por defecto: false, todo se toma de las variables de entorno.
+const ALLOW_BROWSER_CREDENTIALS = String(env.ALLOW_BROWSER_CREDENTIALS || 'false').toLowerCase() === 'true';
 const ALLOWED_ORIGINS = String(env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
 const BASIC_USER = env.BASIC_AUTH_USER || '';
 const BASIC_PASS = env.BASIC_AUTH_PASSWORD || '';
@@ -138,12 +140,13 @@ async function handleToken(req, res) {
   const clientSecret = sc.clientSecret || fromBrowser(input.clientSecret);
   const source = sc.clientSecret ? 'server' : 'browser';
 
+  const R = role.toUpperCase();
   const missing = [];
-  if (!tenantId) missing.push('Tenant ID');
-  if (!scope) missing.push('Scope');
-  if (!clientId) missing.push(`Client ID (${role})`);
-  if (!clientSecret) missing.push(`Client Secret (${role})`);
-  if (missing.length) return send(res, 400, { error: 'missing_parameters', missing, error_description: `Faltan parámetros: ${missing.join(', ')}.${ALLOW_BROWSER_CREDENTIALS ? '' : ' El servidor no acepta credenciales enviadas por el navegador (ALLOW_BROWSER_CREDENTIALS=false).'}` }, corsHeaders(req));
+  if (!tenantId) missing.push('ENTRA_TENANT_ID');
+  if (!scope) missing.push(`ENTRA_SCOPE (o ENTRA_SCOPE_${R})`);
+  if (!clientId) missing.push(`ENTRA_CLIENT_ID_${R}`);
+  if (!clientSecret) missing.push(`ENTRA_CLIENT_SECRET_${R}`);
+  if (missing.length) return send(res, 400, { error: 'missing_parameters', missing, error_description: `Faltan variables de entorno en el servidor: ${missing.join(', ')}.` }, corsHeaders(req));
   if (!GUID_OR_DOMAIN.test(tenantId)) return send(res, 400, { error: 'invalid_request', error_description: 'Tenant ID no válido (GUID o dominio).' }, corsHeaders(req));
   if (!CLIENT_ID.test(clientId)) return send(res, 400, { error: 'invalid_request', error_description: 'Client ID no válido (GUID).' }, corsHeaders(req));
   if (scope.length > 512) return send(res, 400, { error: 'invalid_request', error_description: 'Scope no válido.' }, corsHeaders(req));
