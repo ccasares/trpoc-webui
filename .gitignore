@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+*.postman_environment*.json
+*.postman_collection.json
+.DS_Store
+*.log
+.test.html
+!.env.example

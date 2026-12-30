@@ -1,0 +1,38 @@
+<div class="app" id="app">
+  <header class="topbar">
+    <a class="brand-tr" href="#/inicio" title="Técnicas Reunidas · Inicio" aria-label="Técnicas Reunidas">__TR_LOGO__</a>
+    <div class="vsep"></div>
+    <div class="app-title">
+      <h1><b>Técnicas Reunidas</b> | Agent Fabric Experience</h1>
+      <span>Proof of Concept · Powered by MuleSoft Agent Fabric</span>
+    </div>
+    <div class="top-spacer"></div>
+    <div class="env-badge" title="Entorno de prueba de concepto. Las invocaciones son reales contra los endpoints configurados."><i></i><span>ENTORNO</span> POC</div>
+    <div class="brand-ms" title="MuleSoft Agent Fabric">
+      <svg viewBox="0 0 24 24" role="img" aria-label="MuleSoft"><path fill="#00A0DF" d="M12 0C5.373 0 0 5.373 0 12c0 6.628 5.373 12 12 12 6.628 0 12-5.373 12-12S18.627 0 12 0zm0 1.055c6.045 0 10.945 4.9 10.945 10.945S18.045 22.945 12 22.945 1.055 18.045 1.055 12c0-6.044 4.9-10.945 10.945-10.945zM7.33 4.364s-2.993 1.647-3.96 5.25c-.647 2.224-.39 4.702.903 6.914a8.957 8.957 0 0 0 3.95 3.596l.802-3.062c-1.801-.85-3.11-2.571-3.11-4.79a5.647 5.647 0 0 1 .943-3.141l3.752 5.866h2.792l3.753-5.866a5.647 5.647 0 0 1 .943 3.14c0 2.22-1.308 3.94-3.109 4.791l.802 3.062a8.957 8.957 0 0 0 3.948-3.594c1.294-2.213 1.551-4.692.904-6.916l.002.003c-.966-3.603-3.96-5.251-3.96-5.251l-.336.527-4.341 6.797h-.003L7.656 4.876z"/></svg>
+      <div class="ms-words"><b>MuleSoft</b><span>Agent Fabric</span></div>
+    </div>
+    <button class="icon-btn" id="btn-top-config" title="Configuración" aria-label="Configuración" data-icon="gear"></button>
+  </header>
+
+  <aside class="sidebar" aria-label="Navegación principal">
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot">
+      <button class="collapse-btn" id="btn-collapse" aria-label="Contraer menú" title="Contraer / expandir menú"><span data-icon="chevLeft"></span><span class="txt">Contraer menú</span></button>
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    <section class="view" data-view="inicio" id="view-inicio"></section>
+    <section class="view" data-view="mcp" id="view-mcp" hidden></section>
+    <section class="view" data-view="copilot" id="view-copilot" hidden></section>
+    <section class="view" data-view="gcp" id="view-gcp" hidden></section>
+    <section class="view" data-view="semantic" id="view-semantic" hidden></section>
+    <section class="view" data-view="models" id="view-models" hidden></section>
+    <section class="view" data-view="monitor" id="view-monitor" hidden></section>
+    <section class="view" data-view="config" id="view-config" hidden></section>
+  </main>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<div id="modal-root"></div>
+<noscript><div style="padding:40px;font-family:sans-serif">Esta aplicación requiere JavaScript.</div></noscript>

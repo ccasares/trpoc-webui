@@ -1,0 +1,653 @@
+
+/* ------------------------------ Componentes de chat ------------------------------ */
+function ChatPanel({ name, sub, icon: ic, color, placeholder, onSend }) {
+  const body = h('div', { class: 'chat-body', 'aria-live': 'polite' });
+  const input = h('textarea', { class: 'textarea', rows: 1, placeholder, 'aria-label': 'Mensaje' });
+  const sendBtn = h('button', { class: 'btn btn-primary', icon: 'send', title: 'Enviar (Enter)' }, 'Enviar');
+  const autosize = () => { input.style.height = 'auto'; input.style.height = Math.min(180, input.scrollHeight + 2) + 'px'; };
+  input.addEventListener('input', autosize);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendBtn.click(); } });
+  sendBtn.addEventListener('click', () => { const t = input.value.trim(); if (!t || sendBtn.disabled) return; input.value = ''; autosize(); onSend(t); });
+  const av = h('div', { class: 'av', style: { background: color + '1f', color }, icon: ic });
+  const el = h('div', { class: 'card chat' }, h('div', { class: 'chat-head' }, av, h('div', { class: 'grow' }, h('b', { text: name }), h('span', { text: sub })), h('span', { class: 'tag ms', text: 'vía Omni Gateway' })), body, h('div', { class: 'composer' }, input, sendBtn), h('div', { class: 'tiny muted', style: { padding: '0 16px 8px', background: '#fff' }, text: 'Enter para enviar · Shift+Enter para nueva línea' }));
+  const scroll = () => { body.scrollTop = body.scrollHeight; };
+  const api = {
+    el, body, input, sendBtn,
+    empty(node) { body.replaceChildren(node); },
+    clearEmpty() { const e = body.querySelector('.empty'); if (e) e.remove(); },
+    add(kind, content, meta) {
+      api.clearEmpty();
+      const avEl = h('div', { class: 'm-av' }); if (kind === 'user') avEl.textContent = 'TR'; else if (kind !== 'sys') avEl.insertAdjacentHTML('afterbegin', icon(ic));
+      const bub = h('div', { class: 'bubble' }, content);
+      const m = h('div', { class: `msg ${kind}` }, kind === 'sys' ? null : avEl, h('div', { style: { minWidth: '0' } }, bub, meta ? h('div', { class: 'm-meta' }, meta) : null));
+      body.appendChild(m); scroll(); return m;
+    },
+    user(text) { return api.add('user', text, [h('span', { text: Util.fmtTime(new Date()) })]); },
+    sys(text) { return api.add('sys', text); },
+    typing() { const m = api.add('agent', h('span', { class: 'typing' }, h('i'), h('i'), h('i'))); return () => m.remove(); },
+    error(e) { return api.add('err', UI.errorNotice(e)); },
+    setBusy(b) { sendBtn.disabled = b; },
+    scroll
+  };
+  return api;
+}
+function renderA2AOutput(out) {
+  const wrap = h('div', { class: 'stack', style: { gap: '10px' } }); const texts = [];
+  const block = (b) => {
+    if (b.type === 'text') { texts.push(b.text); return ResponseRenderer.text(b.text); }
+    if (b.type === 'data') { texts.push(JSON.stringify(b.data, null, 2)); return ResponseRenderer.value(b.data); }
+    if (b.type === 'file') { const f = b.file || {}; const u = f.uri ? ResponseRenderer.safeUrl(f.uri) : null; return h('div', { class: 'row' }, h('span', { class: 'tag info', text: 'Fichero' }), u ? h('a', { href: u, target: '_blank', rel: 'noopener noreferrer', text: f.name || f.uri }) : h('span', { text: f.name || '(contenido embebido)' }), f.mimeType ? h('span', { class: 'tag', text: f.mimeType }) : null); }
+    return jsonPre(b);
+  };
+  if (out.artifacts && out.artifacts.length) {
+    out.artifacts.forEach((a, i) => {
+      if (out.artifacts.length > 1 || a.name) wrap.appendChild(h('div', { class: 'tiny muted', text: `Artefacto ${i + 1}${a.name ? ' · ' + a.name : ''}` }));
+      a.blocks.forEach(b => wrap.appendChild(h('div', { class: 'md' }, block(b))));
+    });
+  } else out.blocks.forEach(b => wrap.appendChild(h('div', null, block(b))));
+  if (!wrap.childNodes.length) wrap.appendChild(h('span', { class: 'muted', text: 'El agente no ha devuelto contenido textual. Consulte la respuesta original en el inspector.' }));
+  return { node: wrap, text: texts.join('\n\n') };
+}
+function agentCardView(card) {
+  const kv = (rows) => h('dl', { class: 'kv' }, rows.filter(r => r[1] !== undefined && r[1] !== null && r[1] !== '').map(([k, v]) => [h('dt', { text: k }), h('dd', null, v instanceof Node ? v : String(v))]));
+  const caps = card.capabilities || {};
+  const ifaces = card.supportedInterfaces || card.additionalInterfaces || card.interfaces;
+  const sec = card.securitySchemes || card.security || card.securityRequirements;
+  return h('div', { class: 'stack' },
+    h('div', { class: 'row' }, h('h3', { class: 'grow', text: card.name || 'Agente' }), card.version ? h('span', { class: 'tag slate', text: `v${card.version}` }) : null, card.protocolVersion ? h('span', { class: 'tag info', text: `A2A ${card.protocolVersion}` }) : null, card.preferredTransport ? h('span', { class: 'tag', text: card.preferredTransport }) : null),
+    card.description ? h('div', { class: 'small', style: { maxHeight: '220px', overflow: 'auto', border: '1px solid var(--line)', borderRadius: '10px', padding: '10px 14px' } }, ResponseRenderer.markdown(card.description)) : null,
+    kv([['URL', card.url], ['Proveedor', card.provider && (card.provider.organization || JSON.stringify(card.provider))], ['Documentación', card.documentationUrl], ['Modos de entrada', (card.defaultInputModes || []).join(', ')], ['Modos de salida', (card.defaultOutputModes || []).join(', ')]]),
+    h('div', null, h('div', { class: 'flabel', text: 'Capacidades' }), h('div', { class: 'row mt-s' }, Object.keys(caps).length ? Object.entries(caps).map(([k, v]) => k === 'extensions' ? (v || []).map(x => h('span', { class: 'tag info', title: x.description || '', text: `extensión: ${x.uri}` })) : h('span', { class: `tag ${v ? 'ok' : 'opt'}`, text: `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}` })) : h('span', { class: 'muted small', text: 'No declaradas' }))),
+    ifaces ? h('div', null, h('div', { class: 'flabel', text: 'Protocolos / interfaces' }), ResponseRenderer.value(ifaces)) : null,
+    h('div', null, h('div', { class: 'flabel', text: 'Autenticación' }), sec ? ResponseRenderer.value(sec) : h('span', { class: 'muted small', text: 'La Agent Card no declara esquemas de seguridad (el acceso se controla en Omni Gateway mediante client_id / client_secret).' })),
+    (card.skills || []).length ? h('div', null, h('div', { class: 'flabel', text: `Skills (${card.skills.length})` }), h('div', { class: 'stack mt-s' }, card.skills.map(s => h('div', { class: 'card card-pad', style: { padding: '12px 14px' } }, h('div', { class: 'row' }, h('b', { style: { fontWeight: 500 }, text: s.name || s.id }), (s.tags || []).map(t => h('span', { class: 'tag', text: t }))), s.description ? h('div', { class: 'small mt-s', style: { maxHeight: '160px', overflow: 'auto' } }, ResponseRenderer.markdown(s.description)) : null, (s.examples || []).length ? h('div', { class: 'tiny muted mt-s', text: 'Ejemplos: ' + s.examples.join(' · ') }) : null)))) : null,
+    h('details', { class: 'panel' }, h('summary', null, h('span', { text: 'JSON completo de la Agent Card' })), h('div', { class: 'panel-body' }, h('div', { class: 'row mt-s mb', style: { marginBottom: '8px' } }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'copy', onclick: () => Util.copy(JSON.stringify(card, null, 2)) }, 'Copiar JSON')), jsonPre(card))));
+}
+async function showAgentCard(client, btn) {
+  UI.busy(btn, true, 'Consultando…');
+  try { const { card } = await client.agentCard(); UI.modal({ title: 'Agent Card', body: agentCardView(card) }); }
+  catch (e) { UI.modal({ title: 'Agent Card', size: 'sm', body: UI.errorNotice(e) }); }
+  finally { UI.busy(btn, false); }
+}
+function sideCard(title, ...content) { return h('div', { class: 'card card-pad stack' }, h('h3', { style: { fontSize: '15px' }, text: title }), ...content); }
+
+/* ------------------------------ Copilot Studio ------------------------------ */
+const CopilotView = {
+  init(root) {
+    const S = AppState.copilot;
+    root.appendChild(viewHead('Caso de uso · Agent-to-Agent (A2A)', 'Microsoft Copilot Studio Agent', 'Invocación del agente de Copilot Studio mediante A2A a través de MuleSoft Omni Gateway, en modalidad síncrona o asíncrona con GetTask, conservando el contexto de la conversación.'));
+    this.cfg = h('div'); root.appendChild(this.cfg);
+    this.chat = ChatPanel({ name: 'Copilot Studio Agent', sub: 'A2A · SendMessage / GetTask', icon: 'copilot', color: '#00a0df', placeholder: 'Escriba un mensaje para el agente de Copilot Studio…', onSend: (t) => this.send(t) });
+    this.resetChat();
+    const modeSeg = h('div', { class: 'seg' }, [['sync', 'Síncrono'], ['async', 'Asíncrono']].map(([m, l]) => h('button', { type: 'button', 'data-m': m, class: S.mode === m ? 'on' : '', onclick: () => { S.mode = m; paintSeg(); } }, l)));
+    const pollSeg = h('div', { class: 'seg' }, [['auto', 'Polling automático'], ['manual', 'Consulta manual']].map(([m, l]) => h('button', { type: 'button', 'data-p': m, class: S.pollMode === m ? 'on' : '', onclick: () => { S.pollMode = m; paintSeg(); } }, l)));
+    const pollRow = h('div', { class: 'stack', style: { gap: '6px' } }, h('div', { class: 'flabel', text: 'Seguimiento de tareas' }), pollSeg);
+    const paintSeg = () => { $$('button', modeSeg).forEach(b => b.classList.toggle('on', b.dataset.m === S.mode)); $$('button', pollSeg).forEach(b => b.classList.toggle('on', b.dataset.p === S.pollMode)); pollRow.hidden = S.mode !== 'async'; };
+    this.info = h('dl', { class: 'kv small' });
+    this.checkBtn = h('button', { class: 'btn btn-ghost btn-sm', icon: 'refresh', onclick: () => this.manualCheck() }, 'Consultar estado (GetTask)');
+    this.stopBtn = h('button', { class: 'btn btn-danger btn-sm', icon: 'stop', onclick: () => this.stopPolling('manual') }, 'Detener consultas');
+    const cardBtn = h('button', { class: 'btn btn-ghost btn-sm', icon: 'card' }, 'Consultar Agent Card'); cardBtn.addEventListener('click', () => showAgentCard(CopilotA2AClient, cardBtn));
+    const prompts = ['Do I need a license to work in Office 365?', 'Do I need a license to work in Copilot Studio?', 'Summarize the previous response in a single sentence.'];
+    const side = h('div', { class: 'side-stack' },
+      sideCard('Modalidad', h('div', { class: 'stack', style: { gap: '6px' } }, h('div', { class: 'flabel', text: 'Invocación' }), modeSeg), pollRow, h('div', { class: 'hint', text: 'Asíncrono envía configuration.returnImmediately = true y consulta la tarea con GetTask.' })),
+      sideCard('Conversación', this.info, h('div', { class: 'row' }, this.checkBtn, this.stopBtn), h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'plus', onclick: () => this.newConversation() }, 'Nueva conversación'), cardBtn)),
+      sideCard('Prompts de ejemplo', h('div', { class: 'stack', style: { gap: '8px' } }, prompts.map((p, i) => h('button', { class: 'prompt-chip', type: 'button', onclick: () => { this.chat.input.value = p; this.chat.input.focus(); this.chat.input.dispatchEvent(new Event('input')); } }, h('small', { text: i === 2 ? 'Continuación de contexto' : 'Nueva consulta' }), p))), h('div', { class: 'hint', text: 'Se cargan en el editor sin enviarse automáticamente.' })),
+      sideCard('Endpoint', h('div', { class: 'ins-url', 'data-ep': '1' }), h('div', { class: 'row' }, h('span', { class: 'method', text: 'POST' }), h('span', { class: 'tag', text: 'JSON-RPC 2.0' }), h('span', { class: 'tag info', text: 'A2A 1.0' }))));
+    root.appendChild(h('div', { class: 'chat-layout' }, this.chat.el, side));
+    root.appendChild(Inspector.create('copilot'));
+    this.side = side; paintSeg(); this.refresh();
+    Bus.on('config', () => this.refresh());
+  },
+  resetChat() { this.chat.empty(emptyState('copilot', 'Nueva conversación con Copilot Studio', 'Envíe un mensaje o seleccione un prompt de ejemplo. El contextId devuelto en result.task.contextId se reutilizará para continuar la conversación.')); },
+  refresh() {
+    const S = AppState.copilot; const P = S.polling;
+    this.cfg.replaceChildren(); const n = configMissingNotice('copilot'); if (n) this.cfg.appendChild(n);
+    const ep = $('[data-ep]', this.side); if (ep) ep.textContent = CopilotA2AClient.endpoint();
+    this.info.replaceChildren(...[['contextId', S.contextId || '— (nueva conversación)'], ['Último taskId', S.taskId || '—'], ['Estado', S.taskState ? `${A2A.stateLabel(S.taskState)} (${S.taskState})` : '—'], ['Polling', P ? (P.stopped ? `Detenido · ${P.count} consulta(s)` : `Activo · ${P.count} consulta(s)`) : 'Inactivo']].flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { class: 'mono', text: v })]));
+    this.checkBtn.disabled = !S.taskId || (P && P.inflight);
+    this.stopBtn.disabled = !P || P.stopped;
+  },
+  async send(text) {
+    const S = AppState.copilot; const epoch = S.epoch;
+    this.chat.user(text); const stopTyping = this.chat.typing(); this.chat.setBusy(true);
+    try {
+      const r = await CopilotA2AClient.sendMessage(text, { async: S.mode === 'async', contextId: S.contextId });
+      if (epoch !== S.epoch) return;
+      stopTyping();
+      const ctx = A2A.contextOf(r.task, r.message); if (ctx) S.contextId = ctx;
+      const state = r.task && r.task.status && r.task.status.state;
+      if (r.task) { S.taskId = r.task.id || S.taskId; S.taskState = state || null; }
+      if (r.task && state && !A2A.isTerminal(state) && !A2A.isInterrupted(state)) this.taskBubble(r.task, epoch, r.rec);
+      else this.renderResult(r.task, r.message, r.rec);
+    } catch (e) { if (epoch !== S.epoch) return; stopTyping(); this.chat.error(e); }
+    finally { if (epoch === S.epoch) this.chat.setBusy(false); this.refresh(); }
+  },
+  renderResult(task, message, rec, extraMeta) {
+    const out = A2A.agentOutput(task, message); const r = renderA2AOutput(out);
+    const state = task && task.status && task.status.state;
+    const meta = [h('span', { text: Util.fmtTime(new Date()) }), rec && rec.duration != null ? h('span', { text: `⏱ ${Util.fmtMs(rec.duration)}` }) : null, state ? h('span', { class: `tag ${A2A.stateCls(state)}`, text: A2A.stateLabel(state) }) : null, out.source ? h('span', { class: 'tag', text: `origen: ${out.source}` }) : null, extraMeta || null, r.text ? h('button', { class: 'btn btn-ghost btn-xs', icon: 'copy', onclick: () => Util.copy(r.text) }, 'Copiar') : null];
+    if (state && ['failed', 'rejected'].includes(A2A.normState(state))) r.node.prepend(h('div', { class: 'notice err', icon: 'alert' }, h('div', { text: `La tarea ha finalizado con estado ${state}.` })));
+    if (state && A2A.isInterrupted(state)) r.node.prepend(h('div', { class: 'notice warn', icon: 'info' }, h('div', { text: `El agente indica el estado ${state}: puede responder en la misma conversación.` })));
+    this.chat.add('agent', r.node, meta);
+  },
+  taskBubble(task, epoch, rec) {
+    const S = AppState.copilot;
+    const stateTag = h('span', { class: `tag ${A2A.stateCls(task.status.state)}`, text: A2A.stateLabel(task.status.state) });
+    const counter = h('span', { class: 'tag', text: '0 consultas' });
+    const last = h('span', { class: 'tiny muted', text: '' });
+    const note = h('div', { class: 'tiny muted' });
+    const box = h('div', { class: 'task-box' }, h('div', { class: 'tb-row' }, h('span', { class: 'spinner' }), h('b', { style: { fontWeight: 500 }, text: 'Tarea asíncrona en curso' }), stateTag), h('div', { class: 'tb-row' }, h('span', { class: 'mono tiny', text: `taskId: ${task.id}` })), h('div', { class: 'tb-row' }, counter, last), note);
+    const msg = this.chat.add('agent', box, [h('span', { text: Util.fmtTime(new Date()) }), rec && rec.duration != null ? h('span', { text: `SendMessage ⏱ ${Util.fmtMs(rec.duration)}` }) : null]);
+    const ui = { msg, box, stateTag, counter, last, note, taskId: task.id, epoch };
+    S.taskUI = ui;
+    if (S.pollMode === 'auto') this.startPolling(ui);
+    else note.textContent = 'Consulta manual: pulse «Consultar estado (GetTask)» en el panel lateral.';
+  },
+  updateTaskUI(ui, task, count) {
+    const st = task && task.status && task.status.state;
+    ui.stateTag.className = `tag ${A2A.stateCls(st)}`; ui.stateTag.textContent = A2A.stateLabel(st) + (st ? ` (${st})` : '');
+    ui.counter.textContent = `${count} consulta${count === 1 ? '' : 's'}`; ui.last.textContent = `Última: ${Util.fmtTime(new Date())}`;
+  },
+  completeTask(ui, task, rec) {
+    const S = AppState.copilot;
+    const sp = ui.box.querySelector('.spinner'); if (sp) sp.remove();
+    ui.box.querySelector('b').textContent = 'Tarea asíncrona finalizada';
+    const ctx = task.contextId; if (ctx) S.contextId = ctx;
+    S.taskState = task.status && task.status.state;
+    this.renderResult(task, null, rec, h('span', { class: 'tag slate', text: `GetTask #${(S.polling && S.polling.count) || ui.manualCount || 1}` }));
+  },
+  startPolling(ui) {
+    const S = AppState.copilot; this.stopPolling(null, true);
+    const P = { ui, taskId: ui.taskId, count: 0, started: Date.now(), stopped: false, inflight: false, errors: 0, ctrl: new AbortController(), epoch: ui.epoch };
+    S.polling = P;
+    const base = ConfigurationManager.num('copilotPollInterval'); const timeout = ConfigurationManager.num('copilotTaskTimeout') * 1000;
+    ui.note.textContent = `Polling automático cada ${Util.fmtMs(base)} · timeout ${Math.round(timeout / 1000)} s`;
+    const next = () => { if (P.stopped) return; const f = P.count >= 10 ? Math.min(4, Math.pow(1.25, P.count - 9)) : 1; P.timer = setTimeout(tick, Math.min(10000, base * f)); };
+    const tick = async () => {
+      if (P.stopped) return;
+      if (Date.now() - P.started > timeout) { this.stopPolling('timeout'); return; }
+      P.inflight = true; P.count++; this.refresh();
+      try {
+        const r = await CopilotA2AClient.getTask(P.taskId, P.ctrl.signal);
+        if (P.stopped || P.epoch !== S.epoch) return;
+        P.errors = 0; const st = r.task && r.task.status && r.task.status.state; S.taskState = st || S.taskState;
+        this.updateTaskUI(ui, r.task, P.count);
+        if (r.task && (A2A.isTerminal(st) || A2A.isInterrupted(st))) { P.stopped = true; this.completeTask(ui, r.task, r.rec); this.refresh(); return; }
+      } catch (e) {
+        if (P.stopped || P.epoch !== S.epoch) return;
+        P.errors++; ui.note.textContent = `Error en GetTask (${P.errors}/3): ${e.message}`;
+        if (P.errors >= 3) { this.stopPolling('errors'); return; }
+      } finally { P.inflight = false; this.refresh(); }
+      next();
+    };
+    next();
+  },
+  stopPolling(reason, silent) {
+    const P = AppState.copilot.polling; if (!P || P.stopped) return;
+    P.stopped = true; clearTimeout(P.timer); P.ctrl.abort();
+    const msgs = { manual: 'Consultas detenidas manualmente. La tarea remota NO se ha cancelado: puede seguir consultándola con GetTask.', timeout: 'Timeout máximo de polling alcanzado. La tarea remota no se ha cancelado.', errors: 'Polling detenido tras 3 errores consecutivos. La tarea remota no se ha cancelado.' };
+    if (reason && P.ui) { P.ui.note.textContent = msgs[reason]; const sp = P.ui.box.querySelector('.spinner'); if (sp) sp.remove(); }
+    if (reason && !silent) UI.toast('Polling detenido', msgs[reason], 'warn', 6000);
+    this.refresh();
+  },
+  async manualCheck() {
+    const S = AppState.copilot; if (!S.taskId) return;
+    if (S.polling && S.polling.inflight) return;
+    const epoch = S.epoch; UI.busy(this.checkBtn, true, 'GetTask…');
+    try {
+      const r = await CopilotA2AClient.getTask(S.taskId);
+      if (epoch !== S.epoch) return;
+      const st = r.task && r.task.status && r.task.status.state; S.taskState = st || S.taskState;
+      const ui = S.taskUI && S.taskUI.taskId === S.taskId ? S.taskUI : null;
+      if (ui) { ui.manualCount = (ui.manualCount || 0) + 1; this.updateTaskUI(ui, r.task, (S.polling ? S.polling.count : 0) + ui.manualCount); }
+      if (r.task && (A2A.isTerminal(st) || A2A.isInterrupted(st))) {
+        if (S.polling && !S.polling.stopped) { S.polling.stopped = true; clearTimeout(S.polling.timer); }
+        if (ui && !ui.done) { ui.done = true; this.completeTask(ui, r.task, r.rec); } else this.renderResult(r.task, null, r.rec);
+      } else UI.toast('Estado de la tarea', `${A2A.stateLabel(st)} (${st || 'sin estado'})`, 'info', 2500);
+    } catch (e) { if (epoch === S.epoch) UI.toast('GetTask ha fallado', e.message, 'err', 7000); }
+    finally { UI.busy(this.checkBtn, false); this.refresh(); }
+  },
+  newConversation() {
+    const S = AppState.copilot; this.stopPolling(null, true);
+    S.epoch++; S.contextId = null; S.taskId = null; S.taskState = null; S.polling = null; S.taskUI = null;
+    this.chat.setBusy(false); this.resetChat(); this.refresh();
+    UI.toast('Nueva conversación', 'Contexto eliminado. Las respuestas de peticiones anteriores se descartarán.', 'info', 3000);
+  }
+};
+
+/* ------------------------------ Google Cloud Agent ------------------------------ */
+const GCPView = {
+  init(root) {
+    const S = AppState.gcp;
+    root.appendChild(viewHead('Caso de uso · Agent-to-Agent (A2A)', 'Google Cloud Agent', 'Invocación de un agente de Google Cloud (Agent Development Kit sobre Vertex AI Agent Engine) mediante A2A 0.3 (message/send) a través de MuleSoft Omni Gateway.'));
+    this.cfg = h('div'); root.appendChild(this.cfg);
+    this.chat = ChatPanel({ name: 'Google Cloud Agent', sub: 'A2A 0.3 · message/send', icon: 'cloud', color: '#469ba9', placeholder: 'Escriba un mensaje para el agente de Google Cloud…', onSend: (t) => this.send(t) });
+    this.resetChat();
+    this.chat.input.value = 'This call is being made through MuleSoft Omni Gateway. Just for your information';
+    this.info = h('dl', { class: 'kv small' }); this.usage = h('div');
+    this.sid = h('input', { class: 'input mono', placeholder: 'Sin sessionId (no se envía metadata)', value: ConfigurationManager.get('gcpSessionId') || '', onchange: () => { ConfigurationManager.set('gcpSessionId', this.sid.value); this.refresh(); } });
+    const cardBtn = h('button', { class: 'btn btn-ghost btn-sm', icon: 'card' }, 'Consultar Agent Card'); cardBtn.addEventListener('click', () => showAgentCard(GoogleA2AClient, cardBtn));
+    this.side = h('div', { class: 'side-stack' },
+      sideCard('Sesión y contexto', h('div', { class: 'field' }, h('label', { text: 'Session ID (params.metadata.sessionId)' }), this.sid, h('div', { class: 'hint', text: 'Valor importado de la colección. El agente lo registra como metadato; la continuidad de la conversación la gestiona el contextId que devuelve en cada respuesta.' })), this.info, h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'plus', onclick: () => this.newConversation() }, 'Nueva conversación'), cardBtn)),
+      sideCard('Consumo de tokens (última respuesta)', this.usage),
+      sideCard('Agente y endpoint', h('div', { class: 'ins-url', 'data-ep': '1' }), h('div', { class: 'row' }, h('span', { class: 'method', text: 'POST' }), h('span', { class: 'tag', text: 'JSON-RPC 2.0' }), h('span', { class: 'tag info', text: 'A2A 0.3 · message/send' })), h('div', { class: 'hint', text: 'Contrato distinto al de Copilot Studio: role «user», parts con kind «text», kind «message» y metadata.sessionId.' })));
+    root.appendChild(h('div', { class: 'chat-layout' }, this.chat.el, this.side));
+    root.appendChild(Inspector.create('gcp'));
+    this.refresh(); Bus.on('config', () => { if (document.activeElement !== this.sid) this.sid.value = ConfigurationManager.get('gcpSessionId') || ''; this.refresh(); });
+  },
+  resetChat() { this.chat.empty(emptyState('cloud', 'Nueva conversación con Google Cloud Agent', 'El prompt inicial de la colección está cargado en el editor. Pulse Enviar para ejecutarlo.')); },
+  refresh() {
+    const S = AppState.gcp;
+    this.cfg.replaceChildren(); const n = configMissingNotice('gcp'); if (n) this.cfg.appendChild(n);
+    const ep = $('[data-ep]', this.side); if (ep) ep.textContent = GoogleA2AClient.endpoint() || '(sin configurar)';
+    this.info.replaceChildren(...[['contextId', S.contextId || '— (nueva conversación)'], ['Último taskId', S.taskId || '—'], ['Estado', S.taskState ? `${A2A.stateLabel(S.taskState)} (${S.taskState})` : '—'], ['Sesión ADK', S.adkSession || '—'], ['Latencia', S.lastLatency != null ? Util.fmtMs(S.lastLatency) : '—']].flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { class: 'mono', text: v })]));
+    const u = S.usage;
+    this.usage.replaceChildren(u ? h('div', { class: 'meta-chips' }, [['Entrada', u.promptTokenCount], ['Salida', u.candidatesTokenCount], ['Razonamiento', u.thoughtsTokenCount], ['Total', u.totalTokenCount]].filter(x => x[1] != null).map(([k, v]) => h('div', { class: 'mchip' }, h('small', { text: k }), h('b', { text: Util.fmtNum(v) })))) : h('div', { class: 'small muted', text: 'Disponible cuando la respuesta incluya metadata.adk_usage_metadata.' }));
+  },
+  async send(text) {
+    const S = AppState.gcp; const epoch = S.epoch;
+    this.chat.user(text); const stop = this.chat.typing(); this.chat.setBusy(true);
+    try {
+      const r = await GoogleA2AClient.send(text, { contextId: S.contextId, sessionId: ConfigurationManager.get('gcpSessionId') || null });
+      if (epoch !== S.epoch) return;
+      stop();
+      const ctx = A2A.contextOf(r.task, r.message); if (ctx) S.contextId = ctx;
+      S.taskId = r.task ? r.task.id : null; S.taskState = r.task && r.task.status ? r.task.status.state : null;
+      S.usage = r.metadata && r.metadata.adk_usage_metadata || null; S.adkSession = r.metadata && r.metadata.adk_session_id || null; S.lastLatency = r.rec.duration;
+      CopilotView.renderResult.call({ chat: this.chat }, r.task, r.message, r.rec, S.usage && S.usage.totalTokenCount != null ? h('span', { class: 'tag', text: `${Util.fmtNum(S.usage.totalTokenCount)} tokens` }) : null);
+    } catch (e) { if (epoch !== S.epoch) return; stop(); this.chat.error(e); }
+    finally { if (epoch === S.epoch) this.chat.setBusy(false); this.refresh(); }
+  },
+  newConversation() {
+    const S = AppState.gcp; S.epoch++; S.contextId = null; S.taskId = null; S.taskState = null; S.usage = null; S.adkSession = null;
+    this.chat.setBusy(false); this.resetChat(); this.refresh();
+    UI.toast('Nueva conversación', 'Se ha eliminado el contextId: el agente creará un nuevo contexto en el siguiente mensaje.', 'info', 3500);
+  }
+};
+
+/* ------------------------------ LLM Semantic Routing ------------------------------ */
+const SEM_CARDS = [
+  { cat: 'Code', icon: 'code', color: '#5f7997', text: 'Implement a merge sort algorithm in Java?', src: 'Postman' },
+  { cat: 'Finance', icon: 'coins', color: '#8bb10a', text: 'What are the best options for a secured investment in Spain for 2027?', src: 'Postman' },
+  { cat: 'Fallback', icon: 'globe', color: '#469ba9', text: 'What is the forecast for the next December 24th in Madrid?', src: 'Postman' }
+];
+const SEM_EXTRA = [
+  { cat: 'Code', text: 'Write a Python function that validates an IBAN and explain its complexity.' },
+  { cat: 'Code', text: 'Refactor this SQL query to avoid a full table scan: SELECT * FROM orders WHERE YEAR(created_at) = 2026;' },
+  { cat: 'Finance', text: 'Explain the difference between EBITDA and free cash flow for an EPC contractor.' },
+  { cat: 'Finance', text: 'How do rising interest rates affect the valuation of long-term infrastructure projects?' },
+  { cat: 'Fallback', text: 'Suggest three cultural activities for a weekend in Seville.' },
+  { cat: 'Fallback', text: 'Summarize the main benefits of hydrogen as an energy carrier in two sentences.' }
+];
+function llmMeta(parsed, rec, requested) {
+  const chips = [];
+  const c = (k, v, hl) => { if (v !== null && v !== undefined && v !== '') chips.push(h('div', { class: `mchip ${hl ? 'hl' : ''}` }, h('small', { text: k }), h('b', { text: String(v) }))); };
+  if (requested !== undefined) c('Modelo solicitado', requested || '— (no se envía)');
+  c('Modelo devuelto por la API', parsed.model || 'No informado', true);
+  c('Proveedor', parsed.model ? (providerOf(parsed.model) || 'No identificable en la respuesta') : 'No informado');
+  c('Latencia', rec && rec.duration != null ? Util.fmtMs(rec.duration) : null);
+  c('Tokens entrada', parsed.usage.input != null ? Util.fmtNum(parsed.usage.input) : null);
+  c('Tokens salida', parsed.usage.output != null ? Util.fmtNum(parsed.usage.output) : null);
+  c('Tokens totales', parsed.usage.total != null ? Util.fmtNum(parsed.usage.total) : null);
+  c('Razonamiento', parsed.usage.reasoning != null ? Util.fmtNum(parsed.usage.reasoning) : null);
+  c('Estado', parsed.status); c('Motivo de finalización', parsed.finish);
+  c('HTTP', rec && rec.httpStatus);
+  Object.entries(parsed.extras || {}).forEach(([k, v]) => c(k, typeof v === 'object' ? JSON.stringify(v) : v));
+  return h('div', { class: 'meta-chips' }, chips);
+}
+function llmResultBody(parsed, rec) {
+  if (!rec) return null;
+  if (rec.outcome !== 'success') return UI.errorNotice({ kind: rec.outcome === 'network' ? 'network' : rec.outcome === 'timeout' ? 'timeout' : rec.outcome === 'config' ? 'config' : 'protocol', message: rec.errorMessage || 'Error', rec });
+  if (parsed.text) { const n = ResponseRenderer.text(parsed.text); return h('div', null, h('div', { class: 'row', style: { justifyContent: 'flex-end', marginBottom: '6px' } }, h('button', { class: 'btn btn-ghost btn-xs', icon: 'copy', onclick: () => Util.copy(parsed.text) }, 'Copiar respuesta')), n); }
+  return h('div', { class: 'stack' }, h('div', { class: 'notice warn', icon: 'alert' }, h('div', { text: 'No se ha reconocido texto generado en la respuesta. Se muestra el JSON original.' })), jsonPre(rec.resJson));
+}
+const SemanticView = {
+  init(root) {
+    root.appendChild(viewHead('Caso de uso · LLM Model Proxy', 'LLM Semantic Routing', 'MuleSoft selecciona automáticamente el modelo de lenguaje según el contenido semántico del prompt. La petición no incluye el atributo «model»: la decisión corresponde al gateway.'));
+    this.cfg = h('div'); root.appendChild(this.cfg);
+    this.flow = h('div', { class: 'card flow-viz mt' });
+    this.nodes = [['user', 'User Prompt', 'Entrada del usuario'], ['gateway', 'Omni Gateway', 'Client ID Enforcement'], ['route', 'Semantic Routing', 'Clasificación semántica'], ['brain', 'Selected LLM', 'Pendiente de ejecución']].map(([ic, t, s]) => h('div', { class: 'fnode' }, h('div', { class: 'fn-ic', icon: ic }), h('b', { text: t }), h('span', { text: s })));
+    this.links = [0, 1, 2].map(() => h('div', { class: 'flink' }));
+    this.flow.append(this.nodes[0], this.links[0], this.nodes[1], this.links[1], this.nodes[2], this.links[2], this.nodes[3]);
+    root.appendChild(this.flow);
+    const cards = h('div', { class: 'grid g3 mt' }, SEM_CARDS.map(c => h('button', { class: 'cat-card', type: 'button', onclick: () => this.load(c) }, h('div', { class: 'cc-top' }, h('div', { class: 'cc-ic', style: { background: c.color + '1f', color: c.color }, icon: c.icon }), h('b', { class: 'grow', text: c.cat }), h('span', { class: 'tag', text: 'Postman' })), h('q', { text: c.text }))));
+    const extra = h('details', { class: 'panel mt' }, h('summary', null, h('span', { text: 'Ejemplos adicionales (programación, finanzas y consultas generales)' })), h('div', { class: 'panel-body' }, h('div', { class: 'grid g2 mt-s' }, SEM_EXTRA.map(c => h('button', { class: 'prompt-chip', type: 'button', onclick: () => this.load(c) }, h('small', { text: `Categoría esperada: ${c.cat}` }), c.text)))));
+    this.ta = h('textarea', { class: 'textarea', rows: 4, placeholder: 'Escriba un prompt o seleccione una tarjeta de demostración…', 'aria-label': 'Prompt' });
+    this.ta.addEventListener('input', () => { if (AppState.semantic.expected && this.ta.value.trim() !== AppState.semantic.expected.text) { AppState.semantic.expected = null; this.paintExpected(); } });
+    this.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) this.run(); });
+    this.btn = h('button', { class: 'btn btn-primary', icon: 'play', onclick: () => this.run() }, 'Ejecutar');
+    this.expEl = h('div');
+    this.result = h('div', { class: 'mt' });
+    root.append(cards, extra, h('div', { class: 'card card-pad stack mt' }, h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Prompt' }), this.expEl), this.ta, h('div', { class: 'row' }, this.btn, h('span', { class: 'small muted', text: 'Payload: { "input": "…" } · Ctrl/⌘ + Enter para ejecutar' }))), this.result, Inspector.create('semantic'));
+    this.refresh(); this.paintExpected(); this.paintResult();
+    Bus.on('config', () => this.refresh());
+  },
+  refresh() { this.cfg.replaceChildren(); const n = configMissingNotice('semantic'); if (n) this.cfg.appendChild(n); },
+  load(c) { this.ta.value = c.text; AppState.semantic.expected = c; this.paintExpected(); this.ta.focus(); },
+  paintExpected() { const e = AppState.semantic.expected; this.expEl.replaceChildren(e ? h('span', { class: 'tag info', title: 'Categoría prevista por el escenario de demostración, no por la API', text: `Categoría esperada (demo): ${e.cat}` }) : h('span', { class: 'tag', text: 'Prompt libre · sin categoría esperada' })); },
+  setFlow(stage, model, fail) {
+    this.nodes.forEach((n, i) => { n.classList.remove('lit', 'done', 'fail'); if (stage === 'run') n.classList.add(i < 3 ? 'lit' : 'lit'); if (stage === 'done') n.classList.add(fail ? (i === 3 ? 'fail' : 'done') : 'done'); });
+    this.links.forEach(l => { l.classList.remove('lit', 'done'); if (stage === 'run') l.classList.add('lit'); if (stage === 'done' && !fail) l.classList.add('done'); });
+    this.nodes[3].querySelector('span').textContent = stage === 'run' ? 'Esperando respuesta…' : stage === 'done' ? (fail ? 'Sin respuesta válida' : (model ? `Modelo devuelto: ${model}` : 'La API no informa del modelo')) : 'Pendiente de ejecución';
+  },
+  async run() {
+    const p = this.ta.value.trim(); if (!p) { UI.toast('Introduzca un prompt', '', 'warn'); return; }
+    const S = AppState.semantic; if (S.busy) return; S.busy = true; UI.busy(this.btn, true, 'Enrutando…'); this.setFlow('run');
+    const expected = S.expected;
+    this.result.replaceChildren(h('div', { class: 'card card-pad row' }, h('span', { class: 'spinner' }), h('span', { text: 'Invocando el Model Proxy con Semantic Routing…' })));
+    try { const r = await LLMProxyClient.semantic(p); S.last = Object.assign(r, { prompt: p, expected }); }
+    catch (e) { S.last = { error: e, rec: e.rec, prompt: p, expected }; }
+    finally { S.busy = false; UI.busy(this.btn, false); const L = S.last; this.setFlow('done', L.parsed && L.parsed.model, !!L.error || (L.rec && L.rec.outcome !== 'success')); this.paintResult(); }
+  },
+  paintResult() {
+    const L = AppState.semantic.last; this.result.replaceChildren(); if (!L) return;
+    if (L.error) { this.result.appendChild(h('div', { class: 'card card-pad' }, UI.errorNotice(L.error))); return; }
+    this.result.appendChild(h('div', { class: 'card card-pad stack' },
+      h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Respuesta' }), L.rec ? UI.httpTag(L.rec.httpStatus) : null, L.rec ? UI.outcomeTag(L.rec) : null),
+      h('div', { class: 'grid g2', style: { gap: '10px' } },
+        h('div', { class: 'mchip' }, h('small', { text: 'Categoría esperada según la demo' }), h('b', { text: L.expected ? L.expected.cat : '— (prompt libre)' })),
+        h('div', { class: 'mchip hl' }, h('small', { text: 'Modelo / ruta devueltos por la API' }), h('b', { text: L.parsed.model || 'La respuesta no identifica el modelo' }))),
+      llmMeta(L.parsed, L.rec), h('hr', { style: { border: 0, borderTop: '1px solid var(--line)', margin: '4px 0' } }), llmResultBody(L.parsed, L.rec)));
+  }
+};
+
+/* ------------------------------ LLM Model Routing ------------------------------ */
+const PROV_COLORS = { 'Google Gemini': '#4285f4', 'Azure AI Foundry (OpenAI)': '#0078d4', Anthropic: '#c96442' };
+function modelBadge(m) { const p = m.provider || providerOf(m.id) || '—'; const col = PROV_COLORS[p] || '#5f7997'; return h('div', { class: 'mo-ic', style: { background: col }, text: (p || '?').replace(/[^A-Za-z]/g, '').slice(0, 2).toUpperCase() }); }
+const ModelsView = {
+  init(root) {
+    this.root = root;
+    root.appendChild(viewHead('Caso de uso · LLM Model Proxy', 'LLM Model Routing', 'Enrutamiento explícito hacia diferentes modelos y proveedores mediante un único Model Proxy de MuleSoft. El identificador enviado en «model» es exactamente el de los payloads de Postman.'));
+    this.cfg = h('div'); root.appendChild(this.cfg);
+    this.tabs = h('div', { class: 'tabs mt' }); this.body = h('div');
+    root.append(this.tabs, this.body, Inspector.create('models'));
+    this.prompt = h('textarea', { class: 'textarea', rows: 4, 'aria-label': 'Prompt' }); this.prompt.value = 'What is the forecast for the next December 24th in Madrid?';
+    this.prompt.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (AppState.models.tab === 'single' ? this.runSingle() : this.runCompare()); });
+    const S = AppState.models; if (!S.selected && ConfigurationManager.models[0]) S.selected = ConfigurationManager.models[0].id; if (!S.compareSel.length) S.compareSel = ConfigurationManager.models.map(m => m.id);
+    this.render(); Bus.on('config', () => this.refreshCfg()); Bus.on('models', () => this.render());
+  },
+  refreshCfg() { this.cfg.replaceChildren(); const n = configMissingNotice('models'); if (n) this.cfg.appendChild(n); },
+  render() {
+    const S = AppState.models; this.refreshCfg();
+    this.tabs.replaceChildren(...[['single', 'Modo individual', 'target'], ['compare', 'Modo comparativo', 'compare']].map(([k, l, ic]) => h('button', { class: S.tab === k ? 'on' : '', icon: ic, onclick: () => { S.tab = k; this.render(); } }, l)));
+    $$('button svg', this.tabs).forEach(s => { s.style.width = '17px'; s.style.height = '17px'; });
+    this.body.replaceChildren(S.tab === 'single' ? this.single() : this.compare());
+  },
+  grid(multi) {
+    const S = AppState.models;
+    return h('div', { class: 'model-grid' }, ConfigurationManager.models.map(m => {
+      const on = multi ? S.compareSel.includes(m.id) : S.selected === m.id;
+      return h('button', { class: `model-opt ${on ? 'on' : ''}`, type: 'button', role: multi ? 'checkbox' : 'radio', 'aria-checked': String(on), title: m.source || '', onclick: () => { if (multi) S.compareSel = on ? S.compareSel.filter(x => x !== m.id) : S.compareSel.concat(m.id); else S.selected = m.id; this.render(); } },
+        modelBadge(m), h('span', { style: { minWidth: '0' } }, h('b', { text: m.label || m.id }), h('code', { text: m.id })), multi ? h('span', { class: 'chk', icon: on ? 'check' : null }) : null);
+    }));
+  },
+  single() {
+    const S = AppState.models;
+    this.btn1 = h('button', { class: 'btn btn-primary', icon: 'play', onclick: () => this.runSingle() }, 'Ejecutar');
+    const out = h('div', { class: 'mt' }); this.out1 = out; this.paintSingle();
+    return h('div', null, h('div', { class: 'card card-pad stack' }, h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Modelo' }), h('a', { class: 'small', href: '#/config', text: 'Añadir modelos en Configuración' })), this.grid(false),
+      h('div', { class: 'notice info', icon: 'info' }, h('div', { text: 'Nota: la petición de Postman «gpt-5.4 nano -fallback-» envía en su payload el modelo «anthropic/claude-haiku-5-5». Se utiliza el valor del payload como fuente de verdad; el modelo realmente ejecutado sólo se muestra si la respuesta lo identifica.' })),
+      h('div', { class: 'flabel', text: 'Prompt' }), this.prompt, h('div', { class: 'row' }, this.btn1, h('span', { class: 'small muted', text: 'Payload: { "model": "…", "input": "…" }' }))), out);
+  },
+  async runSingle() {
+    const S = AppState.models; const p = this.prompt.value.trim(); const m = S.selected;
+    if (!m) { UI.toast('Seleccione un modelo', '', 'warn'); return; } if (!p) { UI.toast('Introduzca un prompt', '', 'warn'); return; }
+    if (S.busy) return; S.busy = true; UI.busy(this.btn1, true, 'Invocando…');
+    this.out1.replaceChildren(h('div', { class: 'card card-pad row' }, h('span', { class: 'spinner' }), h('span', { text: `Invocando ${m}…` })));
+    try { const r = await LLMProxyClient.model(m, p); S.last = Object.assign(r, { model: m }); }
+    catch (e) { S.last = { error: e, rec: e.rec, model: m }; }
+    finally { S.busy = false; UI.busy(this.btn1, false); this.paintSingle(); }
+  },
+  fallbackInfo(requested, parsed) {
+    if (!parsed || !parsed.model) return h('div', { class: 'small muted', text: 'La respuesta no identifica el modelo ejecutado: no puede acreditarse si hubo fallback.' });
+    const same = parsed.model === requested || requested.endsWith('/' + parsed.model) || parsed.model.endsWith(requested.split('/').pop());
+    return same ? h('div', { class: 'notice ok', icon: 'check' }, h('div', { text: `El modelo devuelto (${parsed.model}) corresponde al solicitado.` })) : h('div', { class: 'notice warn', icon: 'info' }, h('div', { text: `El modelo devuelto por la API (${parsed.model}) difiere del solicitado (${requested}). Puede tratarse de un fallback o de un alias del proveedor; así lo indica el campo «model» de la respuesta.` }));
+  },
+  paintSingle() {
+    const L = AppState.models.last; if (!this.out1) return; this.out1.replaceChildren(); if (!L) return;
+    if (L.error) { this.out1.appendChild(h('div', { class: 'card card-pad' }, UI.errorNotice(L.error))); return; }
+    this.out1.appendChild(h('div', { class: 'card card-pad stack' }, h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Respuesta' }), UI.httpTag(L.rec.httpStatus), UI.outcomeTag(L.rec)), llmMeta(L.parsed, L.rec, L.model), L.rec.outcome === 'success' ? this.fallbackInfo(L.model, L.parsed) : null, h('hr', { style: { border: 0, borderTop: '1px solid var(--line)', margin: '4px 0' } }), llmResultBody(L.parsed, L.rec)));
+  },
+  compare() {
+    this.btn2 = h('button', { class: 'btn btn-primary', icon: 'compare', onclick: () => this.runCompare() }, 'Comparar modelos');
+    const out = h('div', { class: 'mt' }); this.out2 = out; this.paintCompare();
+    return h('div', null, h('div', { class: 'card card-pad stack' }, h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Modelos a comparar' }), h('span', { class: 'small muted', text: 'Seleccione uno o varios' })), this.grid(true), h('div', { class: 'flabel', text: 'Prompt (el mismo para todos los modelos)' }), this.prompt, h('div', { class: 'row' }, this.btn2, h('span', { class: 'small muted', text: 'Invocaciones en paralelo (Promise.allSettled): un error en un modelo no afecta a los demás.' }))), out);
+  },
+  async runCompare() {
+    const S = AppState.models; const p = this.prompt.value.trim(); const sel = S.compareSel.filter(id => ConfigurationManager.models.some(m => m.id === id));
+    if (!sel.length) { UI.toast('Seleccione al menos un modelo', '', 'warn'); return; } if (!p) { UI.toast('Introduzca un prompt', '', 'warn'); return; }
+    if (S.busy) return; S.busy = true; UI.busy(this.btn2, true, `Invocando ${sel.length} modelo(s)…`);
+    S.compare = { prompt: p, items: sel.map(id => ({ model: id, pending: true })) }; this.paintCompare();
+    const settled = await Promise.allSettled(sel.map((id, i) => LLMProxyClient.model(id, p).then(r => { S.compare.items[i] = Object.assign(r, { model: id }); this.paintCompare(); return r; }, e => { S.compare.items[i] = { model: id, error: e, rec: e.rec }; this.paintCompare(); throw e; })));
+    S.busy = false; UI.busy(this.btn2, false); this.paintCompare();
+    const ok = settled.filter(x => x.status === 'fulfilled' && x.value.rec.outcome === 'success').length;
+    UI.toast('Comparación finalizada', `${ok} de ${sel.length} modelo(s) han respondido correctamente`, ok === sel.length ? 'ok' : 'warn');
+  },
+  paintCompare() {
+    const C = AppState.models.compare; if (!this.out2) return; this.out2.replaceChildren(); if (!C) return;
+    const label = (id) => { const m = ConfigurationManager.models.find(x => x.id === id); return m ? m.label : id; };
+    const cols = h('div', { class: 'cmp-cols' }, C.items.map(it => {
+      const m = ConfigurationManager.models.find(x => x.id === it.model) || { id: it.model };
+      const st = it.pending ? h('span', { class: 'tag info', text: 'En curso…' }) : it.error ? h('span', { class: 'tag err', text: 'Error' }) : UI.outcomeTag(it.rec);
+      const p = it.parsed;
+      return h('div', { class: 'card' }, h('div', { class: 'card-head' }, modelBadge(m), h('div', { class: 'grow', style: { minWidth: '0' } }, h('b', { style: { fontWeight: 500, display: 'block' }, text: label(it.model) }), h('code', { class: 'tiny muted', text: it.model })), st),
+        h('div', { class: 'card-pad', style: { padding: '10px 16px', borderBottom: '1px solid var(--line)' } }, h('dl', { class: 'kv small' }, [['Proveedor', m.provider || providerOf(it.model) || '—'], ['Modelo devuelto', p ? (p.model || 'No informado') : '—'], ['HTTP', it.rec && it.rec.httpStatus != null ? it.rec.httpStatus : '—'], ['Tiempo de respuesta', it.rec && it.rec.duration != null ? Util.fmtMs(it.rec.duration) : '—'], ['Tokens entrada', p && p.usage.input != null ? Util.fmtNum(p.usage.input) : '—'], ['Tokens salida', p && p.usage.output != null ? Util.fmtNum(p.usage.output) : '—'], ['Total tokens', p && p.usage.total != null ? Util.fmtNum(p.usage.total) : '—'], ['Finalización', p && p.finish || '—']].flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { class: 'mono', text: String(v) })]))),
+        h('div', { class: 'cmp-body' }, it.pending ? h('div', { class: 'row' }, h('span', { class: 'spinner' }), h('span', { class: 'muted', text: 'Esperando respuesta…' })) : it.error ? UI.errorNotice(it.error) : llmResultBody(p, it.rec)));
+    }));
+    const done = C.items.filter(it => !it.pending && it.rec);
+    const maxLat = Math.max(1, ...done.map(it => it.rec.duration || 0));
+    const tokItems = done.filter(it => it.parsed && it.parsed.usage.total != null);
+    const maxTok = Math.max(1, ...tokItems.map(it => it.parsed.usage.total));
+    const latChart = h('div', { class: 'bars' }, done.map(it => h('div', { class: 'bar-row' }, h('span', { class: 'bl', title: it.model, text: label(it.model) }), h('div', { class: 'bar-track' }, h('div', { class: `bar-fill ${it.rec.outcome === 'success' ? '' : 'err'}`, style: { width: `${Math.max(2, (it.rec.duration || 0) / maxLat * 100)}%` } })), h('span', { class: 'bv', text: Util.fmtMs(it.rec.duration) }))));
+    const tokChart = tokItems.length ? h('div', null, h('div', { class: 'bars' }, tokItems.map(it => { const u = it.parsed.usage; const inp = u.input || 0, outp = u.output || 0; const w = (u.total / maxTok) * 100; return h('div', { class: 'bar-row' }, h('span', { class: 'bl', text: label(it.model) }), h('div', { class: 'bar-track', style: { display: 'flex' } }, u.input != null && u.output != null ? [h('div', { class: 'bar-fill b2', style: { width: `${inp / maxTok * 100}%`, borderRadius: '8px 0 0 8px' } }), h('div', { class: 'bar-fill b3', style: { width: `${outp / maxTok * 100}%`, borderRadius: '0 8px 8px 0' } })] : h('div', { class: 'bar-fill', style: { width: `${w}%` } })), h('span', { class: 'bv', text: Util.fmtNum(u.total) })); })), h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: 'var(--tr-cyan)' } }), 'Tokens de entrada'), h('span', null, h('i', { style: { background: 'var(--tr-green)' } }), 'Tokens de salida'))) : h('div', { class: 'small muted', text: 'Las respuestas no incluyen información de consumo de tokens.' });
+    const table = h('div', { class: 'rtable-wrap' }, h('table', { class: 'rtable' }, h('thead', null, h('tr', null, ['Modelo solicitado', 'Proveedor', 'Modelo devuelto', 'Estado', 'HTTP', 'Latencia', 'Entrada', 'Salida', 'Total', 'Finalización'].map(c => h('th', { text: c })))),
+      h('tbody', null, C.items.map(it => { const p = it.parsed; return h('tr', null, h('td', { class: 'mono', text: it.model }), h('td', { text: providerOf(it.model) || '—' }), h('td', { class: 'mono', text: p ? (p.model || 'No informado') : '—' }), h('td', null, it.pending ? h('span', { class: 'tag info', text: 'En curso' }) : it.rec ? UI.outcomeTag(it.rec) : h('span', { class: 'tag err', text: 'Error' })), h('td', { text: it.rec && it.rec.httpStatus != null ? String(it.rec.httpStatus) : '—' }), h('td', { text: it.rec && it.rec.duration != null ? Util.fmtMs(it.rec.duration) : '—' }), h('td', { text: p && p.usage.input != null ? Util.fmtNum(p.usage.input) : '—' }), h('td', { text: p && p.usage.output != null ? Util.fmtNum(p.usage.output) : '—' }), h('td', { text: p && p.usage.total != null ? Util.fmtNum(p.usage.total) : '—' }), h('td', { text: p && p.finish || '—' })); }))));
+    this.out2.append(cols, h('div', { class: 'grid g2 mt' }, h('div', { class: 'card card-pad stack' }, h('h3', { text: 'Latencia por modelo' }), done.length ? latChart : h('div', { class: 'small muted', text: 'Esperando resultados…' })), h('div', { class: 'card card-pad stack' }, h('h3', { text: 'Tokens devueltos por la API' }), tokChart)),
+      h('div', { class: 'card card-pad stack mt' }, h('h3', { text: 'Tabla comparativa' }), table, h('div', { class: 'hint', text: 'No se calculan costes: no se dispone de precios verificados ni configurados.' })));
+  }
+};
+
+/* ------------------------------ Monitor de actividad ------------------------------ */
+const MonitorView = {
+  init(root) {
+    root.appendChild(viewHead('Operación', 'Monitor de actividad', 'Invocaciones realizadas desde esta aplicación durante la sesión actual. No representa estadísticas globales de MuleSoft Agent Fabric ni de Anypoint Monitoring.'));
+    this.kpis = h('div', { class: 'grid g5' }); this.charts = h('div', { class: 'grid g2 mt' }); this.tableBox = h('div');
+    const M = AppState.monitor;
+    const modSel = h('select', { class: 'select', 'aria-label': 'Filtrar por caso de uso', onchange: () => { M.filterModule = modSel.value; this.paintTable(); } }, h('option', { value: '', text: 'Todos los casos de uso' }), ['mcp', 'copilot', 'gcp', 'semantic', 'models'].map(k => h('option', { value: k, text: MODULES[k].label })));
+    const outSel = h('select', { class: 'select', 'aria-label': 'Filtrar por resultado', onchange: () => { M.filterOutcome = outSel.value; this.paintTable(); } }, h('option', { value: '', text: 'Todos los resultados' }), h('option', { value: 'ok', text: 'Correctas' }), h('option', { value: 'fail', text: 'Fallidas' }), Object.entries(OUTCOMES).map(([k, o]) => h('option', { value: k, text: `· ${o.label}` })));
+    const q = h('input', { class: 'input', type: 'search', placeholder: 'Buscar operación, endpoint, modelo…', 'aria-label': 'Buscar', oninput: Util.debounce(() => { M.q = q.value.trim().toLowerCase(); this.paintTable(); }, 200) });
+    const inc = h('input', { type: 'checkbox' });
+    const exportBar = h('div', { class: 'row' }, h('label', { class: 'switch small', title: 'Por defecto sólo se exportan metadatos' }, inc, h('span', { class: 'sl' }), h('span', { text: 'Incluir contenido (payloads)' })),
+      h('button', { class: 'btn btn-ghost btn-sm', icon: 'download', onclick: () => this.export('json', inc.checked) }, 'JSON'), h('button', { class: 'btn btn-ghost btn-sm', icon: 'download', onclick: () => this.export('csv', inc.checked) }, 'CSV'),
+      h('button', { class: 'btn btn-danger btn-sm', icon: 'trash', onclick: async () => { if (await UI.confirm('Limpiar historial', h('p', { text: 'Se eliminarán todas las invocaciones registradas en esta sesión.' }), 'Limpiar', true)) ActivityMonitor.clear(); } }, 'Limpiar'));
+    root.append(this.kpis, this.charts, h('div', { class: 'card mt' }, h('div', { class: 'mon-filters' }, modSel, outSel, q, h('span', { class: 'grow' }), exportBar), this.tableBox));
+    Bus.on('activity', Util.debounce(() => { if (UIController.current === 'monitor') this.paint(); else this.dirty = true; }, 150));
+    this.paint();
+  },
+  onShow() { if (this.dirty) { this.dirty = false; this.paint(); } },
+  paint() { this.paintKpis(); this.paintCharts(); this.paintTable(); },
+  paintKpis() {
+    const st = ActivityMonitor.stats();
+    const k = (cls, l, v, s) => h('div', { class: `card kpi ${cls}` }, h('div', { class: 'k-label', text: l }), h('div', { class: 'k-val', text: v }), h('div', { class: 'k-sub', text: s }));
+    this.kpis.replaceChildren(k('slate', 'Invocaciones', String(st.total), st.pending ? `${st.pending} en curso` : 'Sesión actual'), k('ok', 'Porcentaje de éxito', st.done ? `${Math.round(st.ok / st.done * 100)} %` : '—', `${st.ok} correctas`), k('err', 'Fallidas', String(st.fail), 'Transporte, HTTP o protocolo'), k('', 'Latencia media', st.avg != null ? Util.fmtMs(st.avg) : '—', 'Invocaciones con respuesta'), k('green', 'Última actividad', st.last ? Util.fmtTime(st.last) : '—', st.last ? Util.ago(st.last) : '—'));
+  },
+  paintCharts() {
+    const recs = ActivityMonitor.records; const mods = ['mcp', 'copilot', 'gcp', 'semantic', 'models'];
+    const per = mods.map(m => { const l = recs.filter(r => r.module === m); const s = ActivityMonitor.stats(l); return { m, ...s }; });
+    const maxN = Math.max(1, ...per.map(p => p.total));
+    const byMod = h('div', { class: 'bars' }, per.map(p => h('div', { class: 'bar-row' }, h('span', { class: 'bl', text: MODULES[p.m].label }), h('div', { class: 'bar-track', style: { display: 'flex' } }, h('div', { class: 'bar-fill b3', style: { width: `${p.ok / maxN * 100}%`, borderRadius: '8px 0 0 8px' } }), h('div', { class: 'bar-fill err', style: { width: `${p.fail / maxN * 100}%`, borderRadius: '0 8px 8px 0' } })), h('span', { class: 'bv', text: `${p.total}${p.done ? ` · ${Math.round(p.ok / p.done * 100)} %` : ''}` }))));
+    const maxL = Math.max(1, ...per.map(p => p.avg || 0));
+    const lat = h('div', { class: 'bars' }, per.map(p => h('div', { class: 'bar-row' }, h('span', { class: 'bl', text: MODULES[p.m].label }), h('div', { class: 'bar-track' }, h('div', { class: 'bar-fill', style: { width: `${(p.avg || 0) / maxL * 100}%` } })), h('span', { class: 'bv', text: p.avg != null ? Util.fmtMs(p.avg) : '—' }))));
+    const errs = {}; recs.forEach(r => { if (r.outcome !== 'success' && r.outcome !== 'pending') errs[r.outcome] = (errs[r.outcome] || 0) + 1; });
+    const errTotal = Object.values(errs).reduce((a, b) => a + b, 0);
+    const errCols = { http_error: '#c8423b', protocol_error: '#e07b39', tool_error: '#d9a21b', network: '#7b4bb3', timeout: '#b97a10', auth: '#a3352f', config: '#6b7684', aborted: '#9fb3c6' };
+    const errChart = errTotal ? h('div', null, h('div', { class: 'stackbar' }, Object.entries(errs).map(([k, v]) => h('i', { title: `${OUTCOMES[k].label}: ${v}`, style: { width: `${v / errTotal * 100}%`, background: errCols[k] || '#999' } }))), h('div', { class: 'legend' }, Object.entries(errs).map(([k, v]) => h('span', null, h('i', { style: { background: errCols[k] || '#999' } }), `${OUTCOMES[k].label}: ${v}`)))) : h('div', { class: 'small muted', text: 'Sin errores registrados.' });
+    // Actividad en el tiempo (intervalos por minuto)
+    let tl;
+    if (recs.length) {
+      const t0 = new Date(recs[0].ts).getTime(); const t1 = Date.now(); const span = Math.max(60000, t1 - t0);
+      const nb = Math.min(40, Math.max(6, Math.ceil(span / 60000))); const bw = span / nb; const buckets = Array.from({ length: nb }, () => ({ ok: 0, fail: 0 }));
+      recs.forEach(r => { const i = Math.min(nb - 1, Math.floor((new Date(r.ts).getTime() - t0) / bw)); if (r.outcome === 'success') buckets[i].ok++; else if (r.outcome !== 'pending') buckets[i].fail++; });
+      const mx = Math.max(1, ...buckets.map(b => b.ok + b.fail));
+      tl = h('div', null, h('div', { class: 'timeline' }, buckets.map((b, i) => h('div', { class: 'tb', title: `${Util.fmtTime(t0 + i * bw)} – ${Util.fmtTime(t0 + (i + 1) * bw)}: ${b.ok} correctas, ${b.fail} fallidas`, style: { height: `${(b.ok + b.fail) / mx * 100}%` } }, h('i', { style: { height: `${b.ok + b.fail ? b.ok / (b.ok + b.fail) * 100 : 0}%`, background: 'var(--tr-green)' } }), h('i', { style: { height: `${b.ok + b.fail ? b.fail / (b.ok + b.fail) * 100 : 0}%`, background: 'var(--err)' } })))),
+        h('div', { class: 'row tiny muted', style: { justifyContent: 'space-between', marginTop: '4px' } }, h('span', { text: Util.fmtTime(t0) }), h('span', { text: Util.fmtTime(t1) })), h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: 'var(--tr-green)' } }), 'Correctas'), h('span', null, h('i', { style: { background: 'var(--err)' } }), 'Fallidas')));
+    } else tl = h('div', { class: 'small muted', text: 'Sin actividad todavía.' });
+    const c = (t, n) => h('div', { class: 'card card-pad stack' }, h('h3', { style: { fontSize: '15px' }, text: t }), n);
+    this.charts.replaceChildren(c('Invocaciones por módulo (correctas / fallidas)', h('div', null, byMod, h('div', { class: 'legend' }, h('span', null, h('i', { style: { background: 'var(--tr-green)' } }), 'Correctas'), h('span', null, h('i', { style: { background: 'var(--err)' } }), 'Fallidas')))), c('Latencia media por módulo', lat), c('Distribución de errores', errChart), c('Actividad durante la sesión', tl));
+  },
+  filtered() {
+    const M = AppState.monitor;
+    let l = ActivityMonitor.records.slice();
+    if (M.filterModule) l = l.filter(r => r.module === M.filterModule);
+    if (M.filterOutcome === 'ok') l = l.filter(r => r.outcome === 'success'); else if (M.filterOutcome === 'fail') l = l.filter(r => r.outcome !== 'success' && r.outcome !== 'pending'); else if (M.filterOutcome) l = l.filter(r => r.outcome === M.filterOutcome);
+    if (M.q) l = l.filter(r => [r.operation, r.url, r.method, r.role, r.context.modelRequested, r.context.modelReturned, r.errorMessage, MODULES[r.module] && MODULES[r.module].label].filter(Boolean).join(' ').toLowerCase().includes(M.q));
+    const dir = M.dir === 'asc' ? 1 : -1;
+    l.sort((a, b) => M.sort === 'lat' ? ((a.duration ?? -1) - (b.duration ?? -1)) * dir : (new Date(a.ts) - new Date(b.ts) || a.id - b.id) * dir);
+    return l;
+  },
+  paintTable() {
+    const M = AppState.monitor; const l = this.filtered();
+    if (!ActivityMonitor.records.length) { this.tableBox.replaceChildren(emptyState('activity', 'Sin invocaciones registradas', 'Cada llamada real realizada desde los casos de uso aparecerá aquí con su detalle técnico.')); return; }
+    const sortTh = (key, label) => h('th', { class: 'sortable', onclick: () => { if (M.sort === key) M.dir = M.dir === 'asc' ? 'desc' : 'asc'; else { M.sort = key; M.dir = 'desc'; } this.paintTable(); } }, `${label} ${M.sort === key ? (M.dir === 'asc' ? '▲' : '▼') : '↕'}`);
+    const rows = [];
+    l.forEach(r => {
+      const open = M.expanded.has(r.id);
+      rows.push(h('tr', { class: 'mrow', onclick: () => { if (open) M.expanded.delete(r.id); else M.expanded.add(r.id); this.paintTable(); } },
+        h('td', { class: 'nowrap', text: Util.fmtTime(r.ts) }), h('td', null, h('span', { class: 'nowrap', text: MODULES[r.module] ? MODULES[r.module].label : r.module })), h('td', { text: r.operation }), h('td', { text: r.role ? ROLES[r.role].label : '—' }), h('td', null, h('span', { class: `method ${r.method}`, text: r.method })), h('td', null, h('span', { class: 'ep', title: r.url, text: r.url || '—' })),
+        h('td', null, h('div', { class: 'row', style: { gap: '4px', flexWrap: 'nowrap' } }, r.httpStatus ? UI.httpTag(r.httpStatus) : null, UI.outcomeTag(r))), h('td', { class: 'nowrap', text: Util.fmtMs(r.duration) }), h('td', { class: 'mono tiny', text: r.context.modelReturned || r.context.modelRequested || '—' })));
+      if (open) rows.push(h('tr', { class: 'mdetail' }, h('td', { colspan: 9 }, Inspector.detail(r))));
+    });
+    this.tableBox.replaceChildren(h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'mon' }, h('thead', null, h('tr', null, sortTh('ts', 'Fecha y hora'), h('th', { text: 'Caso de uso' }), h('th', { text: 'Operación' }), h('th', { text: 'Identidad' }), h('th', { text: 'Método' }), h('th', { text: 'Endpoint' }), h('th', { text: 'Estado' }), sortTh('lat', 'Latencia'), h('th', { text: 'Modelo' }))), h('tbody', null, rows))), h('div', { class: 'tiny muted', style: { padding: '10px 16px' }, text: `${l.length} de ${ActivityMonitor.records.length} invocaciones · pulse una fila para ver el detalle` }));
+  },
+  export(fmt, content) {
+    const rows = ActivityMonitor.exportRows(content);
+    if (!rows.length) { UI.toast('No hay invocaciones que exportar', '', 'warn'); return; }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    if (fmt === 'json') Util.download(`agent-fabric-actividad-${stamp}.json`, JSON.stringify({ exportedAt: new Date().toISOString(), scope: 'Tráfico generado desde Técnicas Reunidas | Agent Fabric Experience (sesión local)', credentialsIncluded: false, contentIncluded: !!content, records: rows }, null, 2), 'application/json');
+    else { const cols = Object.keys(rows[0]); const esc = (v) => { const s = String(v ?? ''); return /[",;\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }; Util.download(`agent-fabric-actividad-${stamp}.csv`, '﻿' + [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\r\n'), 'text/csv;charset=utf-8'); }
+    UI.toast('Historial exportado', content ? 'Incluye payloads (sin credenciales ni tokens)' : 'Sólo metadatos (sin credenciales, tokens ni contenido)', 'ok');
+  }
+};
+
+/* ------------------------------ Configuración ------------------------------ */
+const ConfigView = {
+  init(root) {
+    this.root = root;
+    root.appendChild(viewHead('Configuración', 'Configuración de la POC', `Todos los datos de configuración (endpoints, base paths, credenciales, modelos y ajustes de interfaz) se guardan en este navegador (${ConfigurationManager.storeKind === 'local' ? 'almacenamiento local, porque el fichero está abierto en local y el navegador no admite cookies' : 'cookies locales'}). Los access tokens y el historial de actividad se mantienen sólo en memoria.`));
+    const sections = [['import', 'Importación de Postman', 'upload'], ...CONFIG_GROUPS.map(g => [g.key, g.title, g.icon]), ['tokens', 'Tokens de Entra ID', 'key'], ['models', 'Modelos configurados', 'layers'], ['cors', 'CORS y origen', 'globe'], ['storage', 'Almacenamiento', 'lock']];
+    const nav = h('div', { class: 'card cfg-nav' }, sections.map(([k, l, ic]) => h('a', { 'data-sec': k, icon: ic, onclick: () => { const t = $(`#cfg-${k}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); $$('.cfg-nav a').forEach(a => a.classList.toggle('on', a.dataset.sec === k)); } }, l)));
+    $$('svg', nav).forEach(s => { s.style.width = '17px'; s.style.height = '17px'; });
+    this.content = h('div', { class: 'stack', style: { gap: '20px' } });
+    root.appendChild(h('div', { class: 'cfg-layout' }, nav, this.content));
+    this.paint();
+    Bus.on('config', (e) => { if (e && e.key === '*') this.paint(); else this.paintMissing(); });
+    Bus.on('models', () => this.paintModels());
+  },
+  section(key, title, ic, desc, ...content) {
+    return h('div', { class: 'card cfg-sec', id: `cfg-${key}` }, h('div', { class: 'card-head' }, h('span', { icon: ic, style: { color: 'var(--tr-teal)', display: 'flex' } }), h('div', { class: 'grow' }, h('h3', { text: title }), desc ? h('div', { class: 'sub', text: desc }) : null)), ...content);
+  },
+  field(f) {
+    const id = `cfg_${f.key}`; const v = ConfigurationManager.get(f.key);
+    let ctrl;
+    if (f.type === 'select') { ctrl = h('select', { class: 'select', id }, f.options.map(o => h('option', { value: o, text: o }))); ctrl.value = v || f.def; }
+    else { ctrl = h('input', { class: `input ${f.secret || /id|path|url|endpoint|scope|tenant/i.test(f.key) ? 'mono' : ''}`, id, type: f.secret ? 'password' : (f.type === 'number' ? 'number' : 'text'), placeholder: f.placeholder || '', autocomplete: 'off', spellcheck: 'false', min: f.min, max: f.max }); ctrl.value = v ?? ''; }
+    ctrl.addEventListener('change', () => { if (f.type === 'url' && ctrl.value && !Util.isHttpUrl(ctrl.value.trim())) UI.toast('URL no válida', `${f.label}: debe comenzar por https://`, 'warn'); ConfigurationManager.set(f.key, f.type === 'number' ? Number(ctrl.value) : ctrl.value); if (f.key === 'mcpEndpoint' || f.key === 'mcpProtocolVersion') { ['colaborador', 'lector'].forEach(r => { MCPClient.sessions[r] = MCPClient.newSession(); Bus.emit('mcp', r); }); } });
+    const wrapCtrl = f.secret ? h('div', { class: 'pw-wrap' }, ctrl, h('button', { type: 'button', title: 'Mostrar / ocultar', 'aria-label': 'Mostrar u ocultar', icon: 'eye', onclick: (e) => { ctrl.type = ctrl.type === 'password' ? 'text' : 'password'; e.currentTarget.replaceChildren(); e.currentTarget.insertAdjacentHTML('afterbegin', icon(ctrl.type === 'password' ? 'eye' : 'eyeOff')); } })) : ctrl;
+    const req = (f.required || []).length;
+    return h('div', { class: `field ${f.full ? 'full' : ''}` }, h('label', { for: id }, h('span', { text: f.label }), req ? h('span', { class: 'req-star', text: '*' }) : null, ConfigurationManager.cookiesOk ? (f.sensitive ? h('span', { class: 'lock', icon: 'lock', title: `Dato sensible guardado en ${ConfigurationManager.storeLabel()}` }, `${ConfigurationManager.storeLabel()} · sensible`) : h('span', { class: 'persist', text: ConfigurationManager.storeLabel() })) : h('span', { class: 'lock', icon: 'lock' }, 'sólo memoria'), f.pm && f.pm !== f.label ? h('span', { class: 'tag', text: `{{${f.pm}}}` }) : null), wrapCtrl, f.hint ? h('div', { class: 'hint', text: f.hint }) : null);
+  },
+  paint() {
+    this.missingBox = h('div');
+    const importSec = this.section('import', 'Importación de Postman', 'upload', 'Cargue la colección (Collection v2.1) y/o el entorno exportados de Postman para inicializar la configuración (se guarda en este navegador). Los scripts importados nunca se ejecutan.', h('div', { class: 'card-pad stack' }, this.dropZone(), this.reportBox = h('div'), this.missingBox));
+    const groups = CONFIG_GROUPS.map(g => this.section(g.key, g.title, g.icon, g.desc, h('div', { class: 'cfg-fields' }, CONFIG_FIELDS.filter(f => f.group === g.key).map(f => this.field(f)))));
+    const tokens = this.section('tokens', 'Tokens de Entra ID (introducidos manualmente)', 'key', 'Un token y una caché independientes por identidad. Se reutilizan mientras sean válidos (margen de seguridad de 60 s).', h('div', { class: 'cfg-fields' }, Object.values(ROLES).map(r => h('div', { class: 'stack' }, h('div', { class: 'row' }, h('span', { class: 'tag slate', text: r.label })), TokenPanel(r.key)))));
+    this.modelsBox = h('div', { class: 'card-pad' });
+    const models = this.section('models', 'Modelos configurados (Model Routing)', 'layers', 'Identificadores exactos que se envían en el atributo «model». Se pueden añadir nuevos identificadores.', this.modelsBox);
+    const origin = location.origin === 'null' || location.protocol === 'file:' ? 'null (fichero local · file://)' : location.origin;
+    const cors = this.section('cors', 'CORS y origen de la aplicación', 'globe', 'Las llamadas a MCP, A2A y LLM salen directamente del navegador (sin proxies): el gateway debe autorizar el origen desde el que se sirve la aplicación. Sólo la obtención del token de Entra ID pasa por el servicio de token del servidor.', h('div', { class: 'card-pad stack' },
+      h('dl', { class: 'kv' }, h('dt', { text: 'Origen actual' }), h('dd', { class: 'mono', text: origin }), h('dt', { text: 'Contexto seguro' }), h('dd', { text: window.isSecureContext ? 'Sí' : 'No' })),
+      location.protocol === 'file:' ? h('div', { class: 'notice warn', icon: 'alert' }, h('div', { text: 'Abierto mediante file://: el navegador envía «Origin: null». Muchas políticas CORS no aceptan este origen. Para la demostración se recomienda servir el fichero estático desde un origen HTTPS autorizado (o http://localhost) e incluirlo en la política CORS de Omni Gateway. Esto no requiere desarrollar un backend.' })) : null,
+      h('div', { class: 'notice info', icon: 'info' }, h('div', null, h('p', null, h('b', { text: 'Pruebas realizadas en Chrome: ' }), h('span', { text: 'el MCP Server funciona desde el navegador (verificado con origen file:// y http://localhost: initialize, tools/list, search_tools e invoke_tool). Google Cloud Agent es bloqueado por CORS: su preflight OPTIONS devuelve 401 «Client ID is not present». Copilot Studio y los LLM proxies no se han podido verificar (faltan base URL y credenciales). Microsoft Entra ID rechaza el canje del token desde navegador (AADSTS9002326): se obtiene con el comando curl de «Gestionar token».' })), h('p', { text: 'Recomendación: aplicar la política CORS de Omni Gateway en cada API (con prioridad sobre Client ID Enforcement / JWT Validation) para el origen de la demo.' }))),
+      h('div', { class: 'rtable-wrap' }, h('table', { class: 'rtable' }, h('thead', null, h('tr', null, ['API', 'Métodos', 'Access-Control-Allow-Headers', 'Access-Control-Expose-Headers'].map(c => h('th', { text: c })))), h('tbody', null, [
+        ['MCP Server (EasyVista)', 'POST, GET, DELETE, OPTIONS', 'Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID', 'Mcp-Session-Id, x-correlation-id'],
+        ['Copilot Studio A2A', 'POST, GET, OPTIONS', 'client_id, client_secret, Content-Type', 'x-correlation-id'],
+        ['Google Cloud A2A', 'POST, GET, OPTIONS', 'client_id, client_secret, Content-Type', 'x-correlation-id'],
+        ['LLM Model Proxies', 'POST, OPTIONS', 'client_id, client_secret, Content-Type', 'x-correlation-id y cabeceras de modelo, si existen'],
+        ['Microsoft Entra ID', '—', 'No configurable: Entra ID no admite client_credentials con secreto desde navegador', '—']].map(r => h('tr', null, r.map((c, i) => h('td', { class: i ? 'mono' : '', text: c })))))))));
+    const storage = this.section('storage', 'Almacenamiento y seguridad', 'lock', null, h('div', { class: 'card-pad stack' },
+      !ConfigurationManager.cookiesOk ? h('div', { class: 'notice warn', icon: 'alert' }, h('div', { text: 'El navegador no permite ni cookies ni almacenamiento local en este contexto: la configuración no se guardará entre sesiones.' })) : null,
+      ConfigurationManager.storeKind === 'local' ? h('div', { class: 'notice info', icon: 'info' }, h('div', { text: 'El fichero está abierto en local (doble clic / file://) y el navegador no admite cookies en ese caso. La configuración se guarda en el almacenamiento local del navegador (localStorage). Si se sirve el HTML por http(s), se utilizarán cookies.' })) : null,
+      h('ul', { class: 'small', style: { margin: 0, paddingLeft: '1.2em' } }, [
+        ConfigurationManager.storeKind === 'local' ? 'Configuración completa (incluidos client_id, client_secret y Client Secrets de Entra ID): localStorage del navegador, claves «traf_*». En Chrome, todas las páginas abiertas como fichero local comparten este almacenamiento.' : 'Configuración completa (incluidos client_id, client_secret y Client Secrets de Entra ID): cookies locales «traf_*», SameSite=Strict, Secure en HTTPS, caducidad 180 días. Las cookies se envían al servidor que aloja este HTML (no a los endpoints de MuleSoft).',
+        'Los datos se guardan sin cifrar en el perfil del navegador: en equipos compartidos, elimine la configuración al terminar la demostración.',
+        'Access tokens de Entra ID, historial de actividad y conversaciones: sólo en memoria; se pierden al recargar la página.',
+        'Las credenciales se enmascaran en el inspector, en los comandos curl y en las exportaciones.'].map(t => h('li', { text: t }))),
+      h('div', null, h('button', { class: 'btn btn-danger btn-sm', icon: 'trash', onclick: async () => { if (await UI.confirm('Restablecer preferencias', h('p', { text: 'Se eliminará toda la configuración guardada en este navegador (cookies y almacenamiento local, incluidos los secretos). La configuración en memoria se mantiene hasta recargar la página.' }), 'Eliminar', true)) { ConfigurationManager.resetPrefs(); UI.toast('Configuración guardada eliminada', '', 'ok'); } } }, 'Eliminar configuración guardada'))));
+    this.content.replaceChildren(importSec, ...groups, tokens, models, cors, storage);
+    this.paintReport(); this.paintMissing(); this.paintModels();
+  },
+  dropZone() {
+    const input = h('input', { type: 'file', accept: '.json,application/json', multiple: true, hidden: true });
+    const zone = h('div', { class: 'drop', tabindex: 0, role: 'button', 'aria-label': 'Seleccionar ficheros de Postman' }, h('div', { icon: 'upload' }), h('b', { text: 'Arrastre aquí la colección y el entorno de Postman' }), h('span', { text: 'o pulse para seleccionarlos · POC - MuleSoft.postman_collection.json · Poc MuleSoft MAF TR.postman_environment.json' }), input);
+    zone.addEventListener('click', (e) => { if (e.target !== input) input.click(); });
+    zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
+    zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
+    zone.addEventListener('dragleave', () => zone.classList.remove('over'));
+    zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('over'); this.importFiles(e.dataTransfer.files); });
+    input.addEventListener('change', () => { this.importFiles(input.files); input.value = ''; });
+    return zone;
+  },
+  async importFiles(files) {
+    const reports = [];
+    for (const f of Array.from(files || [])) {
+      try {
+        if (f.size > 20 * 1024 * 1024) throw new Error('Fichero demasiado grande');
+        const json = JSON.parse(await f.text());
+        if (json.info && Array.isArray(json.item)) reports.push(Object.assign(PostmanImporter.importCollection(json), { file: f.name }));
+        else if (Array.isArray(json.values)) reports.push(Object.assign(PostmanImporter.importEnvironment(json), { file: f.name }));
+        else reports.push({ file: f.name, kind: 'Desconocido', error: 'No es una colección Postman v2.1 ni un fichero de entorno.' });
+      } catch (e) { reports.push({ file: f.name, kind: '—', error: `No se ha podido leer: ${e.message}` }); }
+    }
+    AppState.importReport = reports.concat(AppState.importReport || []).slice(0, 6);
+    this.paint();
+    const ok = reports.filter(r => !r.error).length;
+    UI.toast('Importación completada', `${ok} de ${reports.length} fichero(s) importados`, ok === reports.length ? 'ok' : 'warn');
+    if (reports.some(r => r.prompts && r.prompts.gcp) && GCPView.chat && !GCPView.chat.input.value) GCPView.chat.input.value = reports.find(r => r.prompts && r.prompts.gcp).prompts.gcp;
+  },
+  paintReport() {
+    const R = AppState.importReport; this.reportBox.replaceChildren(); if (!R || !R.length) return;
+    this.reportBox.appendChild(h('div', { class: 'stack' }, R.map(r => h('details', { class: 'panel', open: true }, h('summary', null, h('span', { class: `tag ${r.error ? 'err' : 'ok'}`, text: r.kind }), h('span', { class: 'grow', text: `${r.file} · ${r.name || ''}` }), r.applied ? h('span', { class: 'tag', text: `${r.applied.length} valor(es) aplicados` }) : null),
+      h('div', { class: 'panel-body import-report' }, r.error ? h('div', { class: 'notice err mt-s', icon: 'alert' }, h('div', { text: r.error })) : h('div', { class: 'grid g2 mt-s' },
+        h('div', null, h('div', { class: 'flabel', text: 'Valores aplicados' }), h('ul', null, r.applied.length ? r.applied.map(a => h('li', { text: a })) : h('li', { class: 'muted', text: 'Ninguno' }))),
+        h('div', null, r.warnings.length ? [h('div', { class: 'flabel', text: 'Avisos' }), h('ul', null, r.warnings.map(a => h('li', { text: a })))] : null, r.notes.length ? [h('div', { class: 'flabel', text: 'Notas' }), h('ul', { class: 'muted' }, r.notes.map(a => h('li', { text: a })))] : null)))))));
+  },
+  paintMissing() {
+    if (!this.missingBox) return;
+    const names = { mcp: 'MCP', copilot: 'Copilot Studio', gcp: 'Google Cloud', semantic: 'Semantic Routing', models: 'Model Routing' };
+    const rows = Object.keys(names).map(k => [names[k], ConfigurationManager.missingFor(k).map(f => f.label)]);
+    const ent = ConfigurationManager.missingEntra('colaborador').concat(ConfigurationManager.missingEntra('lector')).filter((v, i, a) => a.indexOf(v) === i);
+    rows.push(['Entra ID (obtención automática, opcional)', ent]);
+    this.missingBox.replaceChildren(h('div', null, h('div', { class: 'flabel', text: 'Parámetros pendientes por caso de uso' }), h('dl', { class: 'kv mt-s' }, rows.map(([k, m]) => [h('dt', { text: k }), h('dd', null, m.length ? m.map(x => h('span', { class: 'tag warn', style: { marginRight: '4px' }, text: x })) : h('span', { class: 'tag ok', text: 'Completo' }))]))));
+  },
+  paintModels() {
+    if (!this.modelsBox) return;
+    const id = h('input', { class: 'input mono', placeholder: 'proveedor/modelo' }); const label = h('input', { class: 'input', placeholder: 'Nombre comercial' }); const prov = h('input', { class: 'input', placeholder: 'Proveedor (opcional)' });
+    this.modelsBox.replaceChildren(
+      h('div', null, ConfigurationManager.models.map(m => h('div', { class: 'model-row' }, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, modelBadge(m), h('b', { style: { fontWeight: 500 }, text: m.label })), h('code', { text: m.id }), h('span', { class: 'small muted', title: m.source || '', text: m.provider || providerOf(m.id) || '—' }), h('button', { class: 'btn btn-ghost btn-xs', icon: 'trash', onclick: () => ConfigurationManager.removeModel(m.id) }, 'Quitar')))),
+      h('div', { class: 'model-row', style: { borderBottom: 0, marginTop: '8px' } }, label, id, prov, h('button', { class: 'btn btn-primary btn-sm', icon: 'plus', onclick: () => { const v = id.value.trim(); if (!v) { UI.toast('Indique el identificador del modelo', '', 'warn'); return; } if (!ConfigurationManager.addModel({ id: v, label: label.value.trim() || v, provider: prov.value.trim() || providerOf(v), source: 'Añadido manualmente' })) UI.toast('El modelo ya existe', v, 'warn'); else UI.toast('Modelo añadido', v, 'ok'); } }, 'Añadir')),
+      h('div', { class: 'row mt-s' }, h('button', { class: 'btn btn-ghost btn-xs', icon: 'refresh', onclick: () => { ConfigurationManager.models = Util.clone(DEFAULT_MODELS); ConfigurationManager.save(); Bus.emit('models'); } }, 'Restaurar modelos de la colección')));
+  }
+};
+
+/* ------------------------------ Arranque ------------------------------ */
+window.addEventListener('error', (e) => { console.error(e.error || e.message); });
+window.addEventListener('unhandledrejection', (e) => { console.error(e.reason); });
+document.addEventListener('DOMContentLoaded', () => {
+  ConfigurationManager.init();
+  AppState.mcp.role = ROLES[ConfigurationManager.get('mcpDefaultRole')] ? ConfigurationManager.get('mcpDefaultRole') : 'colaborador';
+  UIController.init();
+  TokenManager.probeBackend();
+  Bus.on('config', (d) => { if (d && d.key === 'tokenServiceUrl') TokenManager.probeBackend(); });
+  if (!ConfigurationManager.cookiesOk) setTimeout(() => UI.toast('La configuración no se guardará', 'El navegador no admite cookies ni almacenamiento local en este contexto.', 'warn', 9000), 900);
+  if (location.protocol === 'file:') setTimeout(() => UI.toast('Aplicación abierta como fichero local', 'El navegador enviará «Origin: null». Si el gateway no lo admite, sirva el HTML desde un origen HTTPS autorizado (ver Configuración → CORS).', 'warn', 9000), 600);
+});

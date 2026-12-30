@@ -1,0 +1,17 @@
+{
+  "name": "TR Agent Fabric Experience",
+  "description": "Técnicas Reunidas | Agent Fabric Experience — PoC con MuleSoft Agent Fabric. Web + servicio de token de Entra ID.",
+  "repository": "https://github.com/ccasares/trpoc-webui",
+  "buildpacks": [{ "url": "heroku/nodejs" }],
+  "env": {
+    "ENTRA_TENANT_ID": { "description": "Tenant ID de Entra ID", "required": false },
+    "ENTRA_SCOPE": { "description": "Scope, p. ej. api://<application-id>/.default", "required": false },
+    "ENTRA_CLIENT_ID_COLABORADOR": { "description": "Client ID de la identidad Colaborador", "required": false },
+    "ENTRA_CLIENT_SECRET_COLABORADOR": { "description": "Client Secret de la identidad Colaborador", "required": false },
+    "ENTRA_CLIENT_ID_LECTOR": { "description": "Client ID de la identidad Lector", "required": false },
+    "ENTRA_CLIENT_SECRET_LECTOR": { "description": "Client Secret de la identidad Lector", "required": false },
+    "BASIC_AUTH_USER": { "description": "Usuario para proteger la aplicación (Basic Auth)", "required": false },
+    "BASIC_AUTH_PASSWORD": { "description": "Contraseña para proteger la aplicación (Basic Auth)", "required": false },
+    "ALLOW_BROWSER_CREDENTIALS": { "description": "true/false: aceptar credenciales enviadas desde la configuración del navegador", "value": "true", "required": false }
+  }
+}
