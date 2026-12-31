@@ -208,8 +208,7 @@ const AppState = {
   semantic: { busy: false, last: null, expected: null },
   models: { tab: 'single', selected: null, compareSel: [], busy: false, last: null, compare: null },
   wallet: { role: 'compras', tab: 'single', selected: null, matrixSel: [], matrixRoles: ['compras', 'ingenieria'], busy: false, last: null, matrix: null, custom: '' },
-  monitor: { filterModule: '', filterOutcome: '', q: '', sort: 'ts', dir: 'desc', expanded: new Set() },
-  importReport: null
+  monitor: { filterModule: '', filterOutcome: '', q: '', sort: 'ts', dir: 'desc', expanded: new Set() }
 };
 
 /* ------------------------------ ConfigurationManager ------------------------------ */
@@ -229,7 +228,7 @@ const WALLET_MODELS = [
 const PROVIDER_NAMES = { 'custom-gemini': 'Google Gemini', gemini: 'Google Gemini', google: 'Google', msfoundryopenai: 'Azure AI Foundry (OpenAI)', azure: 'Azure', openai: 'OpenAI', anthropic: 'Anthropic', bedrock: 'AWS Bedrock', mistral: 'Mistral' };
 
 const CONFIG_GROUPS = [
-  { key: 'general', title: 'Omni Gateway (general)', icon: 'gateway', desc: 'Parámetros comunes de MuleSoft Omni Gateway utilizados por Copilot Studio A2A.' },
+  { key: 'general', title: 'Omni Gateway (general)', icon: 'gateway', desc: 'Dominio común de MuleSoft Omni Gateway, reutilizado por todos los casos de uso, y credenciales del gateway para Copilot Studio A2A.' },
   { key: 'copilot', title: 'Copilot Studio', icon: 'copilot', desc: 'Agente de Microsoft Copilot Studio expuesto mediante A2A a través de Omni Gateway.' },
   { key: 'gcp', title: 'Google Cloud Agent', icon: 'cloud', desc: 'Agente de Google Cloud (ADK / Agent Engine) expuesto mediante A2A a través de Omni Gateway.' },
   { key: 'llm', title: 'LLM Model Proxies', icon: 'layers', desc: 'Model Proxies de MuleSoft para Semantic Routing, Model Routing y Model Wallet.' },
@@ -238,30 +237,29 @@ const CONFIG_GROUPS = [
   { key: 'http', title: 'Red y tiempos', icon: 'clock', desc: 'Timeouts de las invocaciones HTTP.' }
 ];
 const CONFIG_FIELDS = [
-  { key: 'ogBaseUrl', pm: 'Omni Gateway Base URL', group: 'general', label: 'Omni Gateway Base URL', type: 'url', persist: true, placeholder: 'https://…', required: ['copilot'] },
-  { key: 'ogClientId', pm: 'omnigateway_client_id', group: 'general', label: 'omnigateway_client_id', sensitive: true, required: ['copilot'] },
-  { key: 'ogClientSecret', pm: 'omnigateway_client_secret', group: 'general', label: 'omnigateway_client_secret', sensitive: true, secret: true, required: ['copilot'] },
+  { key: 'ogBaseUrl', group: 'general', label: 'Omni Gateway Base URL', type: 'url', persist: true, full: true, def: 'https://large-gateway-pc8vdu.2ky31l-1.deu-c1.eu1.cloudhub.io', placeholder: 'https://…', required: ['copilot', 'gcp', 'mcp', 'semantic', 'models', 'wallet'], hint: 'Dominio común de MuleSoft Omni Gateway. Se reutiliza en Copilot Studio, Google Cloud Agent, MCP Server y LLM Model Proxies (equivale a «gateway_base_domain»).' },
+  { key: 'ogClientId', group: 'general', label: 'omnigateway_client_id', sensitive: true, required: ['copilot'] },
+  { key: 'ogClientSecret', group: 'general', label: 'omnigateway_client_secret', sensitive: true, secret: true, required: ['copilot'] },
 
-  { key: 'copilotBasePath', pm: 'Copilot Studio API Base Path', group: 'copilot', label: 'Copilot Studio API Base Path', persist: true, placeholder: 'p. ej. copilot-studio', required: ['copilot'] },
+  { key: 'copilotBasePath', group: 'copilot', label: 'Copilot Studio API Base Path', persist: true, placeholder: 'p. ej. copilot-studio', required: ['copilot'] },
   { key: 'copilotPollInterval', group: 'copilot', label: 'Intervalo de polling (ms)', type: 'number', persist: true, def: 2500, min: 1000, max: 30000, hint: 'Intervalo inicial entre consultas GetTask. Tras 10 consultas se amplía progresivamente hasta 10 s.' },
   { key: 'copilotTaskTimeout', group: 'copilot', label: 'Timeout máximo de tareas (s)', type: 'number', persist: true, def: 180, min: 10, max: 1800, hint: 'Tiempo máximo de polling automático. Detener el polling no cancela la tarea remota.' },
 
-  { key: 'gcpEndpoint', group: 'gcp', label: 'Endpoint', type: 'url', persist: true, full: true, def: 'https://large-gateway-pc8vdu.2ky31l-1.deu-c1.eu1.cloudhub.io/gcp/reasoningEngines/v1/projects/918892144379/locations/europe-west1/reasoningEngines/2688604997075075072/api/a2a/app', required: ['gcp'] },
-  { key: 'gcpClientId', group: 'gcp', label: 'Client ID', sensitive: true, required: ['gcp'], hint: 'Se importa de las cabeceras de la petición «Prueba GCP vía MuleSoft Gateway».' },
+  { key: 'gcpPath', group: 'gcp', label: 'Path del endpoint', persist: true, full: true, preview: () => ConfigurationManager.gcpEndpoint(), def: '/gcp/reasoningEngines/v1/projects/918892144379/locations/europe-west1/reasoningEngines/2688604997075075072/api/a2a/app', required: ['gcp'] },
+  { key: 'gcpClientId', group: 'gcp', label: 'Client ID', sensitive: true, required: ['gcp'] },
   { key: 'gcpClientSecret', group: 'gcp', label: 'Client Secret', sensitive: true, secret: true, required: ['gcp'] },
-  { key: 'gcpSessionId', group: 'gcp', label: 'Session ID (metadata.sessionId)', sensitive: true, hint: 'Valor enviado en params.metadata.sessionId. Se importa del payload de la colección. Si se deja vacío no se envía metadata.' },
+  { key: 'gcpSessionId', group: 'gcp', label: 'Session ID (metadata.sessionId)', sensitive: true, hint: 'Valor enviado en params.metadata.sessionId. Si se deja vacío no se envía metadata.' },
 
-  { key: 'llmBaseDomain', pm: 'gateway_base_domain', group: 'llm', label: 'gateway_base_domain', type: 'url', persist: true, placeholder: 'https://…', required: ['semantic', 'models', 'wallet'], hint: 'La URL se compone como {{gateway_base_domain}}{{basepath}}/responses (concatenación directa, igual que en Postman).' },
-  { key: 'llmSemanticPath', pm: 'multimodal_semanticrouting_basepath', group: 'llm', label: 'multimodal_semanticrouting_basepath', persist: true, placeholder: '/…', required: ['semantic'] },
-  { key: 'llmModelPath', pm: 'multimodel_modelrouting_basepath', group: 'llm', label: 'multimodel_modelrouting_basepath', persist: true, placeholder: '/…', required: ['models'] },
-  { key: 'llmWalletPath', pm: 'multimodel_wallet_basepath', group: 'llm', label: 'multimodel_wallet_basepath', persist: true, placeholder: '/…', required: ['wallet'], hint: 'Model Wallet: {{gateway_base_domain}}{{multimodel_wallet_basepath}}/responses con el Bearer token de Entra ID de la identidad (Compras o Ingeniería). No usa client_id / client_secret.' },
-  { key: 'llmClientId', pm: 'client_id', group: 'llm', label: 'client_id', sensitive: true, required: ['semantic', 'models'] },
-  { key: 'llmClientSecret', pm: 'client_secret', group: 'llm', label: 'client_secret', sensitive: true, secret: true, required: ['semantic', 'models'] },
+  { key: 'llmSemanticPath', group: 'llm', label: 'multimodal_semanticrouting_basepath', persist: true, placeholder: '/…', required: ['semantic'], preview: () => ConfigurationManager.get('llmSemanticPath') ? LLMProxyClient.url('llmSemanticPath') : '' },
+  { key: 'llmModelPath', group: 'llm', label: 'multimodel_modelrouting_basepath', persist: true, placeholder: '/…', required: ['models'], preview: () => ConfigurationManager.get('llmModelPath') ? LLMProxyClient.url('llmModelPath') : '' },
+  { key: 'llmWalletPath', group: 'llm', label: 'multimodel_wallet_basepath', persist: true, placeholder: '/…', required: ['wallet'], preview: () => ConfigurationManager.get('llmWalletPath') ? LLMProxyClient.url('llmWalletPath') : '', hint: 'Model Wallet: {Omni Gateway Base URL}{multimodel_wallet_basepath}/responses con el Bearer token de Entra ID de la identidad (Compras o Ingeniería). No usa client_id / client_secret.' },
+  { key: 'llmClientId', group: 'llm', label: 'client_id', sensitive: true, required: ['semantic', 'models'] },
+  { key: 'llmClientSecret', group: 'llm', label: 'client_secret', sensitive: true, secret: true, required: ['semantic', 'models'] },
   { key: 'llmTimeout', group: 'llm', label: 'Timeout de invocaciones LLM (s)', type: 'number', persist: true, def: 120, min: 5, max: 600 },
 
-  { key: 'mcpEndpoint', group: 'mcp', label: 'Endpoint MCP (Streamable HTTP)', type: 'url', persist: true, full: true, def: 'https://large-gateway-pc8vdu.2ky31l-1.deu-c1.eu1.cloudhub.io/easyvistamcpserver/mcp', required: ['mcp'] },
+  { key: 'mcpPath', group: 'mcp', label: 'Path del endpoint MCP (Streamable HTTP)', persist: true, full: true, def: '/easyvistamcpserver/mcp', required: ['mcp'], preview: () => ConfigurationManager.mcpEndpoint() },
   { key: 'mcpProtocolVersion', group: 'mcp', label: 'Versión MCP propuesta en initialize', persist: true, def: '2025-06-18', type: 'select', options: ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'], hint: 'Versión que el cliente propone. Se utiliza la versión que devuelva el servidor en la respuesta de initialize.' },
-  { key: 'mcpDefaultRole', pm: 'agente', group: 'mcp', label: 'Rol inicial (variable «agente»)', type: 'select', options: ['colaborador', 'lector'], def: 'colaborador', persist: true },
+  { key: 'mcpDefaultRole', group: 'mcp', label: 'Rol inicial (variable «agente»)', type: 'select', options: ['colaborador', 'lector'], def: 'colaborador', persist: true },
   { key: 'tokenServiceUrl', group: 'entra', label: 'Servicio de token (backend)', persist: true, full: true, def: '/api/token', hint: 'Servicio del servidor de la aplicación (server.js en Heroku) que solicita el token a Entra ID. Tenant, scope, Client IDs y Client Secrets se configuran sólo como variables de entorno del servidor. Ruta relativa al origen de la aplicación o URL absoluta.' },
   { key: 'mcpTimeout', group: 'mcp', label: 'Timeout de invocaciones MCP (s)', type: 'number', persist: true, def: 90, min: 5, max: 600 },
 
@@ -325,19 +323,31 @@ const ConfigurationManager = {
     // Eliminar valores de Entra ID guardados por versiones anteriores (ahora sólo en el servidor)
     OBSOLETE_FIELDS.forEach(k => { try { CookieStore.remove('c_' + k); } catch (_) { } try { LocalStore.remove('c_' + k); } catch (_) { } });
     if (!this.cookiesOk) return;
+    // Migración: endpoints completos de versiones anteriores → dominio común (ogBaseUrl) + paths
+    try {
+      const old = { mcp: this.store.get('c_mcpEndpoint'), gcp: this.store.get('c_gcpEndpoint'), llm: this.store.get('c_llmBaseDomain') };
+      const origin = (u) => { try { return u ? new URL(u).origin : null; } catch (_) { return null; } };
+      const path = (u) => { try { const x = new URL(u); return x.pathname + x.search; } catch (_) { return null; } };
+      if (old.mcp || old.gcp || old.llm) {
+        const base = String(old.llm || '').replace(/\/+$/, '') || origin(old.mcp) || origin(old.gcp);
+        if (base && this.store.get('c_ogBaseUrl') === undefined) this.store.set('c_ogBaseUrl', base);
+        if (old.mcp && path(old.mcp) && this.store.get('c_mcpPath') === undefined) this.store.set('c_mcpPath', path(old.mcp));
+        if (old.gcp && path(old.gcp) && this.store.get('c_gcpPath') === undefined) this.store.set('c_gcpPath', path(old.gcp));
+        ['c_mcpEndpoint', 'c_gcpEndpoint', 'c_llmBaseDomain', 'models'].forEach(k => this.store.remove(k));
+      }
+      this.store.remove('models');
+    } catch (_) { /* sin migración */ }
         try {
       // Migración única desde el almacenamiento anterior en localStorage
       const legacy = (() => { try { return localStorage.getItem(PREFS_KEY); } catch (_) { return null; } })();
       if (legacy && this.store.get('v') === undefined) {
         const p = JSON.parse(legacy);
         Object.entries(p.values || {}).forEach(([k, v]) => { if (k in this.values) this.values[k] = v; });
-        if (Array.isArray(p.models) && p.models.length) this.models = p.models;
         if (p.ui) this.ui = Object.assign(this.ui, p.ui);
         this.save();
       }
       try { localStorage.removeItem(PREFS_KEY); } catch (_) { }
       CONFIG_FIELDS.forEach(f => { const v = this.store.get('c_' + f.key); if (v !== undefined) this.values[f.key] = f.type === 'number' ? Number(v) : v; });
-      const m = this.store.get('models'); if (m) { const arr = JSON.parse(m); if (Array.isArray(arr) && arr.length) this.models = arr.filter(x => x && typeof x.id === 'string'); }
       const u = this.store.get('ui'); if (u) this.ui = Object.assign(this.ui, JSON.parse(u));
     } catch (_) { /* cookies corruptas: se ignoran */ }
   },
@@ -356,15 +366,16 @@ const ConfigurationManager = {
     if (!this.cookiesOk) return;
     this.store.raw('v', '1');
     CONFIG_FIELDS.forEach(f => this.saveField(f.key));
-    this.store.set('models', JSON.stringify(this.models));
     this.store.set('ui', JSON.stringify(this.ui));
   },
   missingFor(module) {
     return CONFIG_FIELDS.filter(f => (f.required || []).includes(module) && !String(this.values[f.key] || '').trim());
   },
   tokenServiceUrl() { const v = String(this.values.tokenServiceUrl || '/api/token').trim() || '/api/token'; try { return new URL(v, location.href).href; } catch (_) { return v; } },
-  addModel(m) { if (!m.id || this.models.some(x => x.id === m.id)) return false; this.models.push(m); this.save(); Bus.emit('models'); return true; },
-  removeModel(id) { this.models = this.models.filter(m => m.id !== id); this.save(); Bus.emit('models'); },
+  /** Base común del Omni Gateway + path (concatenación con una única barra). */
+  gwUrl(path) { const b = String(this.values.ogBaseUrl || '').trim().replace(/\/+$/, ''); const p = String(path || '').trim(); if (!b) return ''; return p ? b + (p.startsWith('/') ? p : '/' + p) : b; },
+  mcpEndpoint() { return this.gwUrl(this.values.mcpPath); },
+  gcpEndpoint() { return this.gwUrl(this.values.gcpPath); },
   resetPrefs() { try { CookieStore.clearAll(); } catch (_) { } try { LocalStore.clearAll(); localStorage.removeItem(PREFS_KEY); } catch (_) { } },
   storeLabel() { return this.storeKind === 'cookie' ? 'cookie local' : this.storeKind === 'local' ? 'almacenamiento local' : 'sólo memoria'; },
 };
@@ -376,100 +387,31 @@ function providerOf(modelId) {
   const p = modelId.slice(0, i); return PROVIDER_NAMES[p] || p;
 }
 
-/* ------------------------------ PostmanImporter ------------------------------ */
-const PostmanImporter = {
-  /** Variables de Postman → campos de configuración. */
-  varMap() { const m = {}; CONFIG_FIELDS.forEach(f => { if (f.pm) m[f.pm] = f.key; }); return m; },
-  flatten(items, path = []) {
-    const out = [];
-    (items || []).forEach(it => {
-      if (Array.isArray(it.item)) out.push(...this.flatten(it.item, path.concat(it.name)));
-      else out.push({ ...it, _path: path.concat(it.name).join(' / ') });
-    });
-    return out;
+/* ------------------------------ Exportación / importación de la configuración ------------------------------ */
+/* Fichero JSON con todos los parámetros de la página de Configuración, incluidos los secretos del gateway. */
+const ConfigFile = {
+  FORMAT: 'tr-agent-fabric-experience.config',
+  build() {
+    const values = {};
+    CONFIG_FIELDS.forEach(f => { const v = ConfigurationManager.get(f.key); if (v !== '' && v !== null && v !== undefined) values[f.key] = v; });
+    return { format: this.FORMAT, version: 1, exportedAt: new Date().toISOString(), origin: location.origin, containsSecrets: CONFIG_FIELDS.some(f => f.secret && values[f.key]), values };
   },
-  hasVar(s) { return typeof s === 'string' && /\{\{[^}]+\}\}/.test(s); },
-  parseBody(it) {
-    const raw = it.request && it.request.body && it.request.body.raw;
-    if (!raw) return null;
-    try { return JSON.parse(raw.replace(/\{\{\$guid\}\}/g, '00000000-0000-4000-8000-000000000000').replace(/"\{\{([^}]+)\}\}"/g, '"__VAR_$1__"')); } catch (_) { return null; }
+  download() {
+    const d = new Date(); const pad = (n) => String(n).padStart(2, '0');
+    Util.download(`tr-agent-fabric-config-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.json`, JSON.stringify(this.build(), null, 2), 'application/json');
   },
-  headerMap(it) { const m = {}; ((it.request && it.request.header) || []).forEach(x => { if (!x.disabled) m[String(x.key).toLowerCase()] = x.value; }); return m; },
-  urlOf(it) { const u = it.request && it.request.url; return typeof u === 'string' ? u : (u && u.raw) || ''; },
-  importCollection(json) {
-    const rep = { kind: 'Colección', name: (json.info && json.info.name) || '—', applied: [], notes: [], warnings: [], prompts: {} };
-    const schema = (json.info && json.info.schema) || '';
-    if (!/v2\.1/.test(schema)) rep.warnings.push(`El esquema declarado no es Postman Collection v2.1 (${schema || 'no indicado'}). Se intenta la importación igualmente.`);
-    const vm = this.varMap();
-    (json.variable || []).forEach(v => {
-      const key = vm[v.key];
-      if (!key) { rep.notes.push(`Variable de colección «${v.key}» sin correspondencia en la aplicación (ignorada).`); return; }
-      if (v.value !== undefined && String(v.value).trim() !== '') { ConfigurationManager.set(key, String(v.value), true); rep.applied.push(`${v.key} (variable de colección)`); }
-      else rep.warnings.push(`Variable «${v.key}» presente pero vacía en la colección.`);
+  /** Valida y aplica un fichero exportado. Sólo se aceptan claves conocidas y valores de tipo texto/número. */
+  apply(json) {
+    if (!json || typeof json !== 'object' || json.format !== this.FORMAT || !json.values || typeof json.values !== 'object') throw new Error('El fichero no es una exportación de configuración de esta aplicación.');
+    const applied = [], ignored = [];
+    Object.entries(json.values).forEach(([k, v]) => {
+      const f = CONFIG_FIELDS.find(x => x.key === k);
+      if (!f || (typeof v !== 'string' && typeof v !== 'number')) { ignored.push(k); return; }
+      if (f.type === 'select' && !f.options.includes(String(v))) { ignored.push(k); return; }
+      ConfigurationManager.set(k, f.type === 'number' ? Number(v) : String(v), true); applied.push(f.label);
     });
-    const items = this.flatten(json.item);
-    rep.notes.push(`${items.length} peticiones analizadas.`);
-    let mcpFound = false;
-    items.forEach(it => {
-      const name = it.name || ''; const url = this.urlOf(it); const body = this.parseBody(it); const hdr = this.headerMap(it);
-      // Scripts: nunca se ejecutan. Se reconocen los patrones conocidos.
-      (it.event || []).forEach(ev => {
-        const code = ((ev.script && ev.script.exec) || []).join('\n').trim(); if (!code) return;
-        if (/login\.microsoftonline\.com/.test(code) && /client_credentials/.test(code)) { if (!rep._entraScript) { rep._entraScript = true; rep.notes.push(`Scripts «${ev.listen}» de obtención de token de Entra ID reconocidos (p. ej. «${name}»). No se ejecutan ni se importan sus identificadores: la aplicación obtiene el token con el servicio de token del servidor (variables de entorno ENTRA_*).`); } }
-        else if (/result\.task\.(id|contextId)/.test(code)) rep.notes.push(`Script «${ev.listen}» de «${name}» reconocido (extrae result.task.id / result.task.contextId). La aplicación reproduce esta lógica con código propio; el script no se ejecuta.`);
-        else rep.warnings.push(`Script «${ev.listen}» de «${name}» no reconocido: no se ejecuta.`);
-      });
-      if (/\/mcp\b/i.test(url) || it.protocol === 'mcp' || /mcp/i.test(it.type || '')) mcpFound = true;
-      // GCP
-      if (/\/api\/a2a\/app/.test(url) || /Prueba GCP/i.test(name)) {
-        if (url && !this.hasVar(url)) { ConfigurationManager.set('gcpEndpoint', url, true); rep.applied.push('Google Cloud · Endpoint'); }
-        if (hdr.client_id && !this.hasVar(hdr.client_id)) { ConfigurationManager.set('gcpClientId', hdr.client_id, true); rep.applied.push('Google Cloud · Client ID (cabecera)'); }
-        if (hdr.client_secret && !this.hasVar(hdr.client_secret)) { ConfigurationManager.set('gcpClientSecret', hdr.client_secret, true); rep.applied.push('Google Cloud · Client Secret (cabecera)'); }
-        const sid = body && Util.get(body, 'params.metadata.sessionId');
-        if (sid && !String(sid).startsWith('__VAR_')) { ConfigurationManager.set('gcpSessionId', String(sid), true); rep.applied.push('Google Cloud · Session ID (payload)'); }
-        const t = body && Util.get(body, 'params.message.parts.0.text'); if (t) rep.prompts.gcp = t;
-      }
-      // Model routing
-      if (/Model routing/i.test(name) && body && body.model) {
-        const exists = ConfigurationManager.models.some(m => m.id === body.model);
-        if (!exists) { ConfigurationManager.models.push({ id: body.model, label: body.model, provider: providerOf(body.model), source: `Postman · ${name}` }); rep.applied.push(`Modelo «${body.model}» (payload de «${name}»)`); }
-        const label = (name.match(/\(([^)]+)\)/) || [])[1];
-        if (label && !body.model.toLowerCase().includes(label.split(/\s/)[0].toLowerCase())) rep.warnings.push(`La petición «${name}» solicita en su payload el modelo «${body.model}». Se utiliza el valor del payload como fuente de verdad.`);
-      }
-      if (/Wallet/i.test(name) && body && body.model) {
-        if (!WALLET_MODELS.some(m => m.id === body.model)) rep.warnings.push(`La petición «${name}» usa el modelo «${body.model}», que no está en la lista de modelos de Model Wallet: puede indicarse como «Otro modelo» en la vista.`);
-        if (body.input) rep.prompts.wallet = body.input;
-      }
-      if (/Semantic routing/i.test(name) && body && body.input) { const c = (name.match(/\(([^)]+)\)/) || [])[1] || 'Otro'; (rep.prompts.semantic = rep.prompts.semantic || []).push({ cat: c, text: body.input }); }
-      if (body && body.method === 'SendMessage') { const t = Util.get(body, 'params.message.parts.0.text'); if (t) (rep.prompts.copilot = rep.prompts.copilot || []).push(t); }
-    });
-    if (!mcpFound) rep.warnings.push('La colección no contiene peticiones MCP ni el script «Before connect» (las peticiones MCP de Postman no se exportan en el formato v2.1). Tenant ID, Client IDs, secretos y scope de Entra ID se configuran como variables de entorno del servidor.');
-    ConfigurationManager.save();
-    return this.finish(rep);
-  },
-  importEnvironment(json) {
-    const rep = { kind: 'Entorno', name: json.name || '—', applied: [], notes: [], warnings: [], prompts: {} };
-    const vm = this.varMap();
-    (json.values || []).forEach(v => {
-      if (v.enabled === false) return;
-      const key = vm[v.key];
-      if (/^entra_/i.test(v.key)) { rep.notes.push(`Variable «${v.key}» no importada: las credenciales de Entra ID se configuran sólo como variables de entorno del servidor.`); return; }
-      if (!key) { rep.notes.push(`Variable «${v.key}» sin correspondencia (ignorada).`); return; }
-      if (String(v.value ?? '').trim() === '') { rep.warnings.push(`Variable «${v.key}» vacía en el entorno.`); return; }
-      if (key === 'mcpDefaultRole') {
-        if (!MCP_ROLES.includes(v.value)) { rep.warnings.push(`Valor de «agente» no reconocido: ${v.value}`); return; }
-        ConfigurationManager.set(key, v.value, true); MCPView.setRole(v.value, true);
-      } else ConfigurationManager.set(key, String(v.value), true);
-      rep.applied.push(`${v.key}${CONFIG_FIELDS.find(f => f.key === key).secret ? ` (secreto, guardado en ${ConfigurationManager.storeLabel()})` : ''}`);
-    });
-    ConfigurationManager.save();
-    return this.finish(rep);
-  },
-  finish(rep) {
-    rep.missing = {};
-    ['mcp', 'copilot', 'gcp', 'semantic', 'models', 'wallet'].forEach(m => { const miss = ConfigurationManager.missingFor(m); if (miss.length) rep.missing[m] = miss.map(f => f.label); });
-    Bus.emit('config', { key: '*' }); Bus.emit('models');
-    return rep;
+    ConfigurationManager.save(); Bus.emit('config', { key: '*' });
+    return { applied, ignored };
   }
 };
 

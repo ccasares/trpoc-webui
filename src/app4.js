@@ -50,7 +50,7 @@ function emptyState(ic, title, text, action) { return h('div', { class: 'empty' 
 function configMissingNotice(module) {
   const miss = ConfigurationManager.missingFor(module);
   if (!miss.length) return null;
-  return h('div', { class: 'notice warn', icon: 'alert' }, h('div', null, h('p', null, h('b', { text: 'Parámetros pendientes de configuración: ' }), h('span', { text: miss.map(f => f.label).join(' · ') })), h('p', { class: 'small', text: 'Estos valores no están informados en los ficheros exportados de Postman. Introdúzcalos en Configuración o importe una colección/entorno que los contenga.' }), h('p', null, h('a', { href: '#/config', text: 'Abrir Configuración →' }))));
+  return h('div', { class: 'notice warn', icon: 'alert' }, h('div', null, h('p', null, h('b', { text: 'Parámetros pendientes de configuración: ' }), h('span', { text: miss.map(f => f.label).join(' · ') })), h('p', { class: 'small', text: 'Introdúzcalos en Configuración o importe un fichero de configuración JSON exportado previamente.' }), h('p', null, h('a', { href: '#/config', text: 'Abrir Configuración →' }))));
 }
 
 /* ------------------------------ Inicio ------------------------------ */

@@ -279,10 +279,11 @@ const SEM_EXTRA = [
   { cat: 'Fallback', text: 'Suggest three cultural activities for a weekend in Seville.' },
   { cat: 'Fallback', text: 'Summarize the main benefits of hydrogen as an energy carrier in two sentences.' }
 ];
-function llmMeta(parsed, rec, requested) {
+function llmMeta(parsed, rec, requested, extra) {
   const chips = [];
   const c = (k, v, hl) => { if (v !== null && v !== undefined && v !== '') chips.push(h('div', { class: `mchip ${hl ? 'hl' : ''}` }, h('small', { text: k }), h('b', { text: String(v) }))); };
   if (requested !== undefined) c('Modelo solicitado', requested || '— (no se envía)');
+  (extra || []).forEach(([k, v, hl]) => c(k, v, hl));
   c('Modelo devuelto por la API', parsed.model || 'No informado', true);
   c('Proveedor', parsed.model ? (providerOf(parsed.model) || 'No identificable en la respuesta') : 'No informado');
   c('Latencia', rec && rec.duration != null ? Util.fmtMs(rec.duration) : null);
@@ -385,7 +386,7 @@ const ModelsView = {
     const S = AppState.models;
     this.btn1 = h('button', { class: 'btn btn-primary', icon: 'play', onclick: () => this.runSingle() }, 'Ejecutar');
     const out = h('div', { class: 'mt' }); this.out1 = out; this.paintSingle();
-    return h('div', null, h('div', { class: 'card card-pad stack' }, h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Modelo' }), h('a', { class: 'small', href: '#/config', text: 'Añadir modelos en Configuración' })), this.grid(false),
+    return h('div', null, h('div', { class: 'card card-pad stack' }, h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Modelo' })), this.grid(false),
       h('div', { class: 'notice info', icon: 'info' }, h('div', { text: 'Nota: la petición de Postman «gpt-5.4 nano -fallback-» envía en su payload el modelo «anthropic/claude-haiku-5-5». Se utiliza el valor del payload como fuente de verdad; el modelo realmente ejecutado sólo se muestra si la respuesta lo identifica.' })),
       h('div', { class: 'flabel', text: 'Prompt' }), this.prompt, h('div', { class: 'row' }, this.btn1, h('span', { class: 'small muted', text: 'Payload: { "model": "…", "input": "…" }' }))), out);
   },
@@ -448,6 +449,13 @@ const ModelsView = {
 };
 
 /* ------------------------------ LLM Model Wallet ------------------------------ */
+/** Cabecera de respuesta X-Model-Wallet-Selected (fetch la expone en minúsculas; sólo es legible si el gateway la incluye en Access-Control-Expose-Headers). */
+const WALLET_HEADER = 'x-model-wallet-selected';
+function walletSelected(rec) {
+  if (!rec || rec.httpStatus == null) return null;
+  const v = rec.resHeaders && rec.resHeaders[WALLET_HEADER];
+  return v != null && v !== '' ? v : 'No accesible (no recibida o no expuesta por CORS)';
+}
 const WalletView = {
   init(root) {
     this.root = root;
@@ -535,7 +543,7 @@ const WalletView = {
     if (L.error) { this.out1.appendChild(h('div', { class: 'card card-pad stack' }, h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Respuesta' }), h('span', { class: 'tag slate', text: `Identidad: ${ROLES[L.role].label}` })), UI.errorNotice(L.error))); return; }
     this.out1.appendChild(h('div', { class: 'card card-pad stack' },
       h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Respuesta' }), h('span', { class: 'tag slate', text: `Identidad: ${ROLES[L.role].label}` }), UI.httpTag(L.rec.httpStatus), UI.outcomeTag(L.rec)),
-      llmMeta(L.parsed, L.rec, L.model), L.rec.outcome === 'success' ? ModelsView.fallbackInfo(L.model, L.parsed) : null,
+      llmMeta(L.parsed, L.rec, L.model, [['X-Model-Wallet-Selected', walletSelected(L.rec), true]]), this.headerNote(L.rec), L.rec.outcome === 'success' ? ModelsView.fallbackInfo(L.model, L.parsed) : null,
       h('hr', { style: { border: 0, borderTop: '1px solid var(--line)', margin: '4px 0' } }), llmResultBody(L.parsed, L.rec)));
   },
   matrixView() {
@@ -573,7 +581,8 @@ const WalletView = {
       const rec = c.rec, ok = rec && rec.outcome === 'success', u = c.parsed && c.parsed.usage;
       return h('button', { class: 'btn btn-ghost btn-sm', style: { width: '100%', justifyContent: 'flex-start', flexDirection: 'column', alignItems: 'flex-start', gap: '2px', height: 'auto', padding: '8px 10px', whiteSpace: 'normal', textAlign: 'left' }, title: 'Ver detalle', onclick: () => this.cellModal(c) },
         h('span', { class: 'row', style: { gap: '6px' } }, h('span', { class: `dot ${ok ? 'ok' : 'err'}` }), h('b', { style: { fontWeight: 500 }, text: rec && rec.httpStatus != null ? `HTTP ${rec.httpStatus}` : (c.error ? (c.error.kind === 'auth' ? 'Sin token' : 'Error') : '—') })),
-        h('span', { class: 'tiny muted', text: ok ? `${rec.duration != null ? Util.fmtMs(rec.duration) : ''}${u && u.total != null ? ` · ${u.total} tokens` : ''}` : Util.trunc((c.error && c.error.message) || (rec && rec.errorMessage) || '', 70) }));
+        h('span', { class: 'tiny muted', text: ok ? `${rec.duration != null ? Util.fmtMs(rec.duration) : ''}${u && u.total != null ? ` · ${u.total} tokens` : ''}` : Util.trunc((c.error && c.error.message) || (rec && rec.errorMessage) || '', 70) }),
+        rec && rec.resHeaders && rec.resHeaders[WALLET_HEADER] ? h('span', { class: 'tiny mono', style: { color: 'var(--tr-slate)' }, title: 'X-Model-Wallet-Selected', text: `Wallet: ${Util.trunc(rec.resHeaders[WALLET_HEADER], 60)}` }) : null);
     };
     const table = h('div', { class: 'rtable-wrap' }, h('table', { class: 'rtable' },
       h('thead', null, h('tr', null, h('th', { text: 'Modelo' }), M.roles.map(r => h('th', { text: ROLES[r].label })))),
@@ -585,8 +594,12 @@ const WalletView = {
       h('div', { class: 'card card-pad stack mt' }, h('h3', { text: 'Latencia' }), done.length ? lat : h('div', { class: 'small muted', text: 'Esperando resultados…' })));
   },
   cellModal(c) {
-    const body = c.error ? UI.errorNotice(c.error) : h('div', { class: 'stack' }, h('div', { class: 'row' }, UI.httpTag(c.rec.httpStatus), UI.outcomeTag(c.rec)), llmMeta(c.parsed, c.rec, c.model), c.rec.outcome === 'success' ? ModelsView.fallbackInfo(c.model, c.parsed) : null, llmResultBody(c.parsed, c.rec), h('div', { class: 'small muted', text: `Petición #${c.rec.id}: detalle completo (cabeceras, cuerpo y curl) en el inspector técnico al final de la página.` }));
+    const body = c.error ? UI.errorNotice(c.error) : h('div', { class: 'stack' }, h('div', { class: 'row' }, UI.httpTag(c.rec.httpStatus), UI.outcomeTag(c.rec)), llmMeta(c.parsed, c.rec, c.model, [['X-Model-Wallet-Selected', walletSelected(c.rec), true]]), this.headerNote(c.rec), c.rec.outcome === 'success' ? ModelsView.fallbackInfo(c.model, c.parsed) : null, llmResultBody(c.parsed, c.rec), h('div', { class: 'small muted', text: `Petición #${c.rec.id}: detalle completo (cabeceras, cuerpo y curl) en el inspector técnico al final de la página.` }));
     UI.modal({ title: `${ROLES[c.role].label} · ${c.model}`, body });
+  },
+  headerNote(rec) {
+    if (!rec || rec.httpStatus == null || (rec.resHeaders && rec.resHeaders[WALLET_HEADER])) return null;
+    return h('div', { class: 'notice info', icon: 'info' }, h('div', { text: 'El navegador no puede leer la cabecera X-Model-Wallet-Selected: el gateway debe incluirla en Access-Control-Expose-Headers de su política CORS. Las cabeceras legibles se muestran en el inspector técnico.' }));
   },
   /* Consumo de la sesión por identidad (calculado a partir de las respuestas reales registradas en el monitor) */
   paintUsage() {
@@ -602,14 +615,15 @@ const WalletView = {
         const ok = rs.filter(r => r.outcome === 'success');
         const sum = (k) => ok.reduce((a, r) => a + (r.context && typeof r.context[k] === 'number' ? r.context[k] : 0), 0);
         const statuses = [...new Set(rs.filter(r => r.outcome !== 'success' && r.httpStatus).map(r => r.httpStatus))];
-        rows.push([ROLES[role].label, m, rs.length, ok.length, rs.length - ok.length, statuses.join(', ') || '—', sum('usageInput') || '—', sum('usageOutput') || '—', sum('usageTotal') || '—']);
+        const wsel = [...new Set(rs.map(r => r.resHeaders && r.resHeaders[WALLET_HEADER]).filter(Boolean))];
+        rows.push([ROLES[role].label, m, wsel.join(', ') || '—', rs.length, ok.length, rs.length - ok.length, statuses.join(', ') || '—', sum('usageInput') || '—', sum('usageOutput') || '—', sum('usageTotal') || '—']);
       });
     });
     const tot = (role) => recs.filter(r => r.role === role && r.outcome === 'success').reduce((a, r) => a + ((r.context && r.context.usageTotal) || 0), 0);
     this.usage.replaceChildren(h('div', { class: 'card card-pad stack' },
       h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Consumo de la sesión por identidad' }), ...WALLET_ROLES.map(r => h('span', { class: 'tag slate', text: `${ROLES[r].label}: ${tot(r)} tokens` }))),
-      h('div', { class: 'rtable-wrap' }, h('table', { class: 'rtable' }, h('thead', null, h('tr', null, ['Identidad', 'Modelo solicitado', 'Peticiones', 'Correctas', 'Fallidas', 'HTTP de error', 'Tokens entrada', 'Tokens salida', 'Tokens total'].map(c => h('th', { text: c })))),
-        h('tbody', null, rows.map(r => h('tr', null, r.map((v, i) => h('td', { class: i === 1 ? 'mono' : '', text: String(v) }))))))),
+      h('div', { class: 'rtable-wrap' }, h('table', { class: 'rtable' }, h('thead', null, h('tr', null, ['Identidad', 'Modelo solicitado', 'X-Model-Wallet-Selected', 'Peticiones', 'Correctas', 'Fallidas', 'HTTP de error', 'Tokens entrada', 'Tokens salida', 'Tokens total'].map(c => h('th', { text: c })))),
+        h('tbody', null, rows.map(r => h('tr', null, r.map((v, i) => h('td', { class: i === 1 || i === 2 ? 'mono' : '', text: String(v) }))))))),
       h('div', { class: 'hint', text: 'Calculado en el navegador con el campo «usage» de las respuestas de esta sesión. El saldo o límite de cada wallet lo gestiona el gateway y no se muestra si no viene en la respuesta.' })));
   }
 };
@@ -700,15 +714,14 @@ const MonitorView = {
 const ConfigView = {
   init(root) {
     this.root = root;
-    root.appendChild(viewHead('Configuración', 'Configuración de la POC', `Todos los datos de configuración (endpoints, base paths, credenciales, modelos y ajustes de interfaz) se guardan en este navegador (${ConfigurationManager.storeKind === 'local' ? 'almacenamiento local, porque el fichero está abierto en local y el navegador no admite cookies' : 'cookies locales'}). Los access tokens de Entra ID también se guardan ahí hasta su expiración; el historial de actividad se mantiene sólo en memoria.`));
-    const sections = [['import', 'Importación de Postman', 'upload'], ...CONFIG_GROUPS.flatMap(g => g.key === 'entra' ? [[g.key, g.title, g.icon], ['tokens', 'Identidades y tokens', 'key']] : [[g.key, g.title, g.icon]]), ['models', 'Modelos configurados', 'layers'], ['cors', 'CORS y origen', 'globe'], ['storage', 'Almacenamiento', 'lock']];
+    root.appendChild(viewHead('Configuración', 'Configuración de la POC', `Endpoints, base paths, credenciales del gateway y ajustes se guardan en este navegador (${ConfigurationManager.storeKind === 'local' ? 'almacenamiento local' : 'cookies locales'}). Las credenciales de Entra ID sólo existen en el servidor (variables de entorno).`));
+    const sections = [['file', 'Exportar / importar', 'download'], ...CONFIG_GROUPS.flatMap(g => g.key === 'entra' ? [[g.key, g.title, g.icon], ['tokens', 'Identidades y tokens', 'key']] : [[g.key, g.title, g.icon]])];
     const nav = h('div', { class: 'card cfg-nav' }, sections.map(([k, l, ic]) => h('a', { 'data-sec': k, icon: ic, onclick: () => { const t = $(`#cfg-${k}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); $$('.cfg-nav a').forEach(a => a.classList.toggle('on', a.dataset.sec === k)); } }, l)));
     $$('svg', nav).forEach(s => { s.style.width = '17px'; s.style.height = '17px'; });
     this.content = h('div', { class: 'stack', style: { gap: '20px' } });
     root.appendChild(h('div', { class: 'cfg-layout' }, nav, this.content));
     this.paint();
-    Bus.on('config', (e) => { if (e && e.key === '*') this.paint(); else this.paintMissing(); });
-    Bus.on('models', () => this.paintModels());
+    Bus.on('config', (e) => { if (e && e.key === '*') this.paint(); else { this.paintMissing(); this.paintPreviews(); } });
   },
   section(key, title, ic, desc, ...content) {
     return h('div', { class: 'card cfg-sec', id: `cfg-${key}` }, h('div', { class: 'card-head' }, h('span', { icon: ic, style: { color: 'var(--tr-teal)', display: 'flex' } }), h('div', { class: 'grow' }, h('h3', { text: title }), desc ? h('div', { class: 'sub', text: desc }) : null)), ...content);
@@ -718,91 +731,54 @@ const ConfigView = {
     let ctrl;
     if (f.type === 'select') { ctrl = h('select', { class: 'select', id }, f.options.map(o => h('option', { value: o, text: o }))); ctrl.value = v || f.def; }
     else { ctrl = h('input', { class: `input ${f.secret || /id|path|url|endpoint|scope|tenant/i.test(f.key) ? 'mono' : ''}`, id, type: f.secret ? 'password' : (f.type === 'number' ? 'number' : 'text'), placeholder: f.placeholder || '', autocomplete: 'off', spellcheck: 'false', min: f.min, max: f.max }); ctrl.value = v ?? ''; }
-    ctrl.addEventListener('change', () => { if (f.type === 'url' && ctrl.value && !Util.isHttpUrl(ctrl.value.trim())) UI.toast('URL no válida', `${f.label}: debe comenzar por https://`, 'warn'); ConfigurationManager.set(f.key, f.type === 'number' ? Number(ctrl.value) : ctrl.value); if (f.key === 'mcpEndpoint' || f.key === 'mcpProtocolVersion') { ['colaborador', 'lector'].forEach(r => { MCPClient.sessions[r] = MCPClient.newSession(); Bus.emit('mcp', r); }); } });
+    ctrl.addEventListener('change', () => { if (f.type === 'url' && ctrl.value && !Util.isHttpUrl(ctrl.value.trim())) UI.toast('URL no válida', `${f.label}: debe comenzar por https://`, 'warn'); ConfigurationManager.set(f.key, f.type === 'number' ? Number(ctrl.value) : ctrl.value); if (f.key === 'mcpPath' || f.key === 'ogBaseUrl' || f.key === 'mcpProtocolVersion') { ['colaborador', 'lector'].forEach(r => { MCPClient.sessions[r] = MCPClient.newSession(); Bus.emit('mcp', r); }); } });
     const wrapCtrl = f.secret ? h('div', { class: 'pw-wrap' }, ctrl, h('button', { type: 'button', title: 'Mostrar / ocultar', 'aria-label': 'Mostrar u ocultar', icon: 'eye', onclick: (e) => { ctrl.type = ctrl.type === 'password' ? 'text' : 'password'; e.currentTarget.replaceChildren(); e.currentTarget.insertAdjacentHTML('afterbegin', icon(ctrl.type === 'password' ? 'eye' : 'eyeOff')); } })) : ctrl;
     const req = (f.required || []).length;
-    return h('div', { class: `field ${f.full ? 'full' : ''}` }, h('label', { for: id }, h('span', { text: f.label }), req ? h('span', { class: 'req-star', text: '*' }) : null, ConfigurationManager.cookiesOk ? (f.sensitive ? h('span', { class: 'lock', icon: 'lock', title: `Dato sensible guardado en ${ConfigurationManager.storeLabel()}` }, `${ConfigurationManager.storeLabel()} · sensible`) : h('span', { class: 'persist', text: ConfigurationManager.storeLabel() })) : h('span', { class: 'lock', icon: 'lock' }, 'sólo memoria'), f.pm && f.pm !== f.label ? h('span', { class: 'tag', text: `{{${f.pm}}}` }) : null), wrapCtrl, f.hint ? h('div', { class: 'hint', text: f.hint }) : null);
+    return h('div', { class: `field ${f.full ? 'full' : ''}` }, h('label', { for: id }, h('span', { text: f.label }), req ? h('span', { class: 'req-star', text: '*' }) : null, ConfigurationManager.cookiesOk ? (f.sensitive ? h('span', { class: 'lock', icon: 'lock', title: `Dato sensible guardado en ${ConfigurationManager.storeLabel()}` }, `${ConfigurationManager.storeLabel()} · sensible`) : h('span', { class: 'persist', text: ConfigurationManager.storeLabel() })) : h('span', { class: 'lock', icon: 'lock' }, 'sólo memoria')), wrapCtrl, f.preview ? h('div', { class: 'hint mono', 'data-preview': f.key, text: `URL: ${f.preview() || (ConfigurationManager.get('ogBaseUrl') ? '— (falta el path)' : '— (falta Omni Gateway Base URL)')}` }) : null, f.hint ? h('div', { class: 'hint', text: f.hint }) : null);
   },
   paint() {
     this.missingBox = h('div');
-    const importSec = this.section('import', 'Importación de Postman', 'upload', 'Cargue la colección (Collection v2.1) y/o el entorno exportados de Postman para inicializar la configuración (se guarda en este navegador). Los scripts importados nunca se ejecutan.', h('div', { class: 'card-pad stack' }, this.dropZone(), this.reportBox = h('div'), this.missingBox));
+    const fileIn = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+    fileIn.addEventListener('change', () => { const f = fileIn.files && fileIn.files[0]; fileIn.value = ''; if (f) this.importFile(f); });
+    const fileSec = this.section('file', 'Exportar / importar configuración', 'download', 'Fichero JSON con todos los parámetros de esta página, incluidos los secretos del gateway (client_id / client_secret). Las credenciales de Entra ID no se incluyen: residen sólo en el servidor.',
+      h('div', { class: 'card-pad stack' },
+        h('div', { class: 'row' },
+          h('button', { class: 'btn btn-primary', icon: 'download', onclick: () => this.exportFile() }, 'Exportar a JSON'),
+          h('button', { class: 'btn btn-ghost', icon: 'upload', onclick: () => fileIn.click() }, 'Importar desde JSON'), fileIn,
+          h('span', { class: 'grow' }),
+          h('button', { class: 'btn btn-danger btn-sm', icon: 'trash', onclick: async () => { if (await UI.confirm('Eliminar configuración guardada', h('p', { text: 'Se eliminará toda la configuración guardada en este navegador (incluidos los secretos y los tokens). La configuración de esta página volverá a los valores por defecto.' }), 'Eliminar', true)) { ConfigurationManager.resetPrefs(); location.reload(); } } }, 'Eliminar configuración guardada')),
+        h('div', { class: 'notice warn', icon: 'alert' }, h('div', { text: 'El fichero exportado contiene secretos en claro. Guárdelo en un lugar seguro y no lo comparta ni lo suba a repositorios.' })),
+        this.missingBox));
     const groups = CONFIG_GROUPS.map(g => this.section(g.key, g.title, g.icon, g.desc, h('div', { class: 'cfg-fields' }, CONFIG_FIELDS.filter(f => f.group === g.key).map(f => this.field(f)))));
     const tokens = this.section('tokens', 'Identidades y tokens', 'key', 'Un token independiente por identidad, compartido por todos los casos de uso. Se guardan en cookies locales hasta su expiración y se renuevan automáticamente antes de caducar.', h('div', { class: 'card-pad' }, TokensTable()));
-    this.modelsBox = h('div', { class: 'card-pad' });
-    const models = this.section('models', 'Modelos configurados (Model Routing)', 'layers', 'Identificadores exactos que se envían en el atributo «model». Se pueden añadir nuevos identificadores.', this.modelsBox);
-    const origin = location.origin === 'null' || location.protocol === 'file:' ? 'null (fichero local · file://)' : location.origin;
-    const cors = this.section('cors', 'CORS y origen de la aplicación', 'globe', 'Las llamadas a MCP, A2A y LLM salen directamente del navegador (sin proxies): el gateway debe autorizar el origen desde el que se sirve la aplicación. Sólo la obtención del token de Entra ID pasa por el servicio de token del servidor.', h('div', { class: 'card-pad stack' },
-      h('dl', { class: 'kv' }, h('dt', { text: 'Origen actual' }), h('dd', { class: 'mono', text: origin }), h('dt', { text: 'Contexto seguro' }), h('dd', { text: window.isSecureContext ? 'Sí' : 'No' })),
-      location.protocol === 'file:' ? h('div', { class: 'notice warn', icon: 'alert' }, h('div', { text: 'Abierto mediante file://: el navegador envía «Origin: null». Muchas políticas CORS no aceptan este origen. Para la demostración se recomienda servir el fichero estático desde un origen HTTPS autorizado (o http://localhost) e incluirlo en la política CORS de Omni Gateway. Esto no requiere desarrollar un backend.' })) : null,
-      h('div', { class: 'notice info', icon: 'info' }, h('div', null, h('p', null, h('b', { text: 'Pruebas realizadas en Chrome: ' }), h('span', { text: 'el MCP Server funciona desde el navegador (verificado con origen file:// y http://localhost: initialize, tools/list, search_tools e invoke_tool). Google Cloud Agent es bloqueado por CORS: su preflight OPTIONS devuelve 401 «Client ID is not present». Copilot Studio y los LLM proxies no se han podido verificar (faltan base URL y credenciales). Microsoft Entra ID rechaza el canje del token desde navegador (AADSTS9002326): se obtiene con el comando curl de «Gestionar token».' })), h('p', { text: 'Recomendación: aplicar la política CORS de Omni Gateway en cada API (con prioridad sobre Client ID Enforcement / JWT Validation) para el origen de la demo.' }))),
-      h('div', { class: 'rtable-wrap' }, h('table', { class: 'rtable' }, h('thead', null, h('tr', null, ['API', 'Métodos', 'Access-Control-Allow-Headers', 'Access-Control-Expose-Headers'].map(c => h('th', { text: c })))), h('tbody', null, [
-        ['MCP Server (EasyVista)', 'POST, GET, DELETE, OPTIONS', 'Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID', 'Mcp-Session-Id, x-correlation-id'],
-        ['Copilot Studio A2A', 'POST, GET, OPTIONS', 'client_id, client_secret, Content-Type', 'x-correlation-id'],
-        ['Google Cloud A2A', 'POST, GET, OPTIONS', 'client_id, client_secret, Content-Type', 'x-correlation-id'],
-        ['LLM Model Proxies', 'POST, OPTIONS', 'client_id, client_secret, Content-Type', 'x-correlation-id y cabeceras de modelo, si existen'],
-        ['Microsoft Entra ID', '—', 'No configurable: Entra ID no admite client_credentials con secreto desde navegador', '—']].map(r => h('tr', null, r.map((c, i) => h('td', { class: i ? 'mono' : '', text: c })))))))));
-    const storage = this.section('storage', 'Almacenamiento y seguridad', 'lock', null, h('div', { class: 'card-pad stack' },
-      !ConfigurationManager.cookiesOk ? h('div', { class: 'notice warn', icon: 'alert' }, h('div', { text: 'El navegador no permite ni cookies ni almacenamiento local en este contexto: la configuración no se guardará entre sesiones.' })) : null,
-      ConfigurationManager.storeKind === 'local' ? h('div', { class: 'notice info', icon: 'info' }, h('div', { text: 'El fichero está abierto en local (doble clic / file://) y el navegador no admite cookies en ese caso. La configuración se guarda en el almacenamiento local del navegador (localStorage). Si se sirve el HTML por http(s), se utilizarán cookies.' })) : null,
-      h('ul', { class: 'small', style: { margin: 0, paddingLeft: '1.2em' } }, [
-        ConfigurationManager.storeKind === 'local' ? 'Configuración completa (incluidos client_id y client_secret del gateway): localStorage del navegador, claves «traf_*». En Chrome, todas las páginas abiertas como fichero local comparten este almacenamiento.' : 'Configuración completa (incluidos client_id y client_secret del gateway): cookies locales «traf_*», SameSite=Strict, Secure en HTTPS, caducidad 180 días. Las cookies se envían al servidor que aloja este HTML (no a los endpoints de MuleSoft).',
-        'Los datos se guardan sin cifrar en el perfil del navegador: en equipos compartidos, elimine la configuración al terminar la demostración.',
-        ConfigurationManager.storeKind === 'local' ? 'Access tokens de Entra ID: localStorage (claves «traf_tk_*»), hasta 24 h después de su expiración; se renuevan automáticamente. Historial de actividad y conversaciones: sólo en memoria.' : 'Access tokens de Entra ID: cookies locales «traf_tk_*» (SameSite=Strict), que caducan 24 h después del token; se renuevan automáticamente antes de caducar. Historial de actividad y conversaciones: sólo en memoria.',
-        'Las credenciales de Entra ID (tenant, scope, Client IDs y Client Secrets) sólo existen como variables de entorno del servidor; nunca llegan al navegador.', 'Las credenciales del gateway se enmascaran en el inspector, en los comandos curl y en las exportaciones.'].map(t => h('li', { text: t }))),
-      h('div', null, h('button', { class: 'btn btn-danger btn-sm', icon: 'trash', onclick: async () => { if (await UI.confirm('Restablecer preferencias', h('p', { text: 'Se eliminará toda la configuración guardada en este navegador (cookies y almacenamiento local, incluidos los secretos). La configuración en memoria se mantiene hasta recargar la página.' }), 'Eliminar', true)) { ConfigurationManager.resetPrefs(); UI.toast('Configuración guardada eliminada', '', 'ok'); } } }, 'Eliminar configuración guardada'))));
     const ei = CONFIG_GROUPS.findIndex(g => g.key === 'entra') + 1;
-    this.content.replaceChildren(importSec, ...groups.slice(0, ei), tokens, ...groups.slice(ei), models, cors, storage);
-    this.paintReport(); this.paintMissing(); this.paintModels();
+    this.content.replaceChildren(fileSec, ...groups.slice(0, ei), tokens, ...groups.slice(ei));
+    this.paintMissing();
   },
-  dropZone() {
-    const input = h('input', { type: 'file', accept: '.json,application/json', multiple: true, hidden: true });
-    const zone = h('div', { class: 'drop', tabindex: 0, role: 'button', 'aria-label': 'Seleccionar ficheros de Postman' }, h('div', { icon: 'upload' }), h('b', { text: 'Arrastre aquí la colección y el entorno de Postman' }), h('span', { text: 'o pulse para seleccionarlos · POC - MuleSoft.postman_collection.json · Poc MuleSoft MAF TR.postman_environment.json' }), input);
-    zone.addEventListener('click', (e) => { if (e.target !== input) input.click(); });
-    zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
-    zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
-    zone.addEventListener('dragleave', () => zone.classList.remove('over'));
-    zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('over'); this.importFiles(e.dataTransfer.files); });
-    input.addEventListener('change', () => { this.importFiles(input.files); input.value = ''; });
-    return zone;
+  paintPreviews() { $$('[data-preview]', this.content).forEach(el => { const f = CONFIG_FIELDS.find(x => x.key === el.dataset.preview); if (f && f.preview) el.textContent = `URL: ${f.preview() || (ConfigurationManager.get('ogBaseUrl') ? '— (falta el path)' : '— (falta Omni Gateway Base URL)')}`; }); },
+  async exportFile() {
+    const data = ConfigFile.build();
+    const secrets = CONFIG_FIELDS.filter(f => f.secret && data.values[f.key]).map(f => f.label);
+    if (!(await UI.confirm('Exportar configuración', h('div', null, h('p', { text: `Se descargará un fichero JSON con ${Object.keys(data.values).length} parámetro(s).` }), secrets.length ? h('p', null, h('b', { text: 'Incluye secretos en claro: ' }), h('span', { text: secrets.join(', ') })) : h('p', { text: 'No hay secretos configurados.' })), 'Exportar'))) return;
+    ConfigFile.download(); UI.toast('Configuración exportada', secrets.length ? 'El fichero contiene secretos: guárdelo en un lugar seguro.' : '', secrets.length ? 'warn' : 'ok', 6000);
   },
-  async importFiles(files) {
-    const reports = [];
-    for (const f of Array.from(files || [])) {
-      try {
-        if (f.size > 20 * 1024 * 1024) throw new Error('Fichero demasiado grande');
-        const json = JSON.parse(await f.text());
-        if (json.info && Array.isArray(json.item)) reports.push(Object.assign(PostmanImporter.importCollection(json), { file: f.name }));
-        else if (Array.isArray(json.values)) reports.push(Object.assign(PostmanImporter.importEnvironment(json), { file: f.name }));
-        else reports.push({ file: f.name, kind: 'Desconocido', error: 'No es una colección Postman v2.1 ni un fichero de entorno.' });
-      } catch (e) { reports.push({ file: f.name, kind: '—', error: `No se ha podido leer: ${e.message}` }); }
-    }
-    AppState.importReport = reports.concat(AppState.importReport || []).slice(0, 6);
-    this.paint();
-    const ok = reports.filter(r => !r.error).length;
-    UI.toast('Importación completada', `${ok} de ${reports.length} fichero(s) importados`, ok === reports.length ? 'ok' : 'warn');
-    if (reports.some(r => r.prompts && r.prompts.wallet) && WalletView.prompt) WalletView.prompt.value = reports.find(r => r.prompts && r.prompts.wallet).prompts.wallet;
-    if (reports.some(r => r.prompts && r.prompts.gcp) && GCPView.chat && !GCPView.chat.input.value) GCPView.chat.input.value = reports.find(r => r.prompts && r.prompts.gcp).prompts.gcp;
-  },
-  paintReport() {
-    const R = AppState.importReport; this.reportBox.replaceChildren(); if (!R || !R.length) return;
-    this.reportBox.appendChild(h('div', { class: 'stack' }, R.map(r => h('details', { class: 'panel', open: true }, h('summary', null, h('span', { class: `tag ${r.error ? 'err' : 'ok'}`, text: r.kind }), h('span', { class: 'grow', text: `${r.file} · ${r.name || ''}` }), r.applied ? h('span', { class: 'tag', text: `${r.applied.length} valor(es) aplicados` }) : null),
-      h('div', { class: 'panel-body import-report' }, r.error ? h('div', { class: 'notice err mt-s', icon: 'alert' }, h('div', { text: r.error })) : h('div', { class: 'grid g2 mt-s' },
-        h('div', null, h('div', { class: 'flabel', text: 'Valores aplicados' }), h('ul', null, r.applied.length ? r.applied.map(a => h('li', { text: a })) : h('li', { class: 'muted', text: 'Ninguno' }))),
-        h('div', null, r.warnings.length ? [h('div', { class: 'flabel', text: 'Avisos' }), h('ul', null, r.warnings.map(a => h('li', { text: a })))] : null, r.notes.length ? [h('div', { class: 'flabel', text: 'Notas' }), h('ul', { class: 'muted' }, r.notes.map(a => h('li', { text: a })))] : null)))))));
+  async importFile(file) {
+    let json;
+    try { if (file.size > 512 * 1024) throw new Error('El fichero es demasiado grande.'); json = JSON.parse(await file.text()); }
+    catch (e) { UI.toast('No se ha podido leer el fichero', e.message, 'err', 8000); return; }
+    const n = json && json.values && typeof json.values === 'object' ? Object.keys(json.values).length : 0;
+    if (!(await UI.confirm('Importar configuración', h('div', null, h('p', { text: `«${file.name}» · ${n} parámetro(s)${json && json.exportedAt ? ` · exportado el ${Util.fmtDateTime(json.exportedAt)}` : ''}.` }), h('p', { text: 'Los valores del fichero sustituirán a los actuales en este navegador.' })), 'Importar'))) return;
+    try {
+      const r = ConfigFile.apply(json);
+      ['colaborador', 'lector'].forEach(k => { MCPClient.sessions[k] = MCPClient.newSession(); Bus.emit('mcp', k); });
+      UI.toast('Configuración importada', `${r.applied.length} parámetro(s) aplicados${r.ignored.length ? ` · ${r.ignored.length} ignorado(s): ${r.ignored.join(', ')}` : ''}.`, r.ignored.length ? 'warn' : 'ok', 8000);
+    } catch (e) { UI.toast('Importación cancelada', e.message, 'err', 9000); }
   },
   paintMissing() {
     if (!this.missingBox) return;
     const names = { mcp: 'MCP', copilot: 'Copilot Studio', gcp: 'Google Cloud', semantic: 'Semantic Routing', models: 'Model Routing', wallet: 'Model Wallet' };
     const rows = Object.keys(names).map(k => [names[k], ConfigurationManager.missingFor(k).map(f => f.label)]);
     this.missingBox.replaceChildren(h('div', null, h('div', { class: 'flabel', text: 'Parámetros pendientes por caso de uso' }), h('dl', { class: 'kv mt-s' }, rows.map(([k, m]) => [h('dt', { text: k }), h('dd', null, m.length ? m.map(x => h('span', { class: 'tag warn', style: { marginRight: '4px' }, text: x })) : h('span', { class: 'tag ok', text: 'Completo' }))]))));
-  },
-  paintModels() {
-    if (!this.modelsBox) return;
-    const id = h('input', { class: 'input mono', placeholder: 'proveedor/modelo' }); const label = h('input', { class: 'input', placeholder: 'Nombre comercial' }); const prov = h('input', { class: 'input', placeholder: 'Proveedor (opcional)' });
-    this.modelsBox.replaceChildren(
-      h('div', null, ConfigurationManager.models.map(m => h('div', { class: 'model-row' }, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, modelBadge(m), h('b', { style: { fontWeight: 500 }, text: m.label })), h('code', { text: m.id }), h('span', { class: 'small muted', title: m.source || '', text: m.provider || providerOf(m.id) || '—' }), h('button', { class: 'btn btn-ghost btn-xs', icon: 'trash', onclick: () => ConfigurationManager.removeModel(m.id) }, 'Quitar')))),
-      h('div', { class: 'model-row', style: { borderBottom: 0, marginTop: '8px' } }, label, id, prov, h('button', { class: 'btn btn-primary btn-sm', icon: 'plus', onclick: () => { const v = id.value.trim(); if (!v) { UI.toast('Indique el identificador del modelo', '', 'warn'); return; } if (!ConfigurationManager.addModel({ id: v, label: label.value.trim() || v, provider: prov.value.trim() || providerOf(v), source: 'Añadido manualmente' })) UI.toast('El modelo ya existe', v, 'warn'); else UI.toast('Modelo añadido', v, 'ok'); } }, 'Añadir')),
-      h('div', { class: 'row mt-s' }, h('button', { class: 'btn btn-ghost btn-xs', icon: 'refresh', onclick: () => { ConfigurationManager.models = Util.clone(DEFAULT_MODELS); ConfigurationManager.save(); Bus.emit('models'); } }, 'Restaurar modelos de la colección')));
   }
 };
 

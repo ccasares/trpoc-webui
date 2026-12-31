@@ -77,10 +77,11 @@ Los tokens de Entra ID no están ligados a un caso de uso concreto. Cada identid
 Reproduce las peticiones «Multimodel - Wallet» de la colección de Postman:
 
 - **Petición:** `POST {{gateway_base_domain}}{{multimodel_wallet_basepath}}/responses` con `{ "model": "…", "input": "…" }` y `Authorization: Bearer <token>`. El token es el de la identidad **Compras** o **Ingeniería**, que obtiene el servicio de token. No usa `client_id` / `client_secret`.
-- **Configuración:** `gateway_base_domain` y `multimodel_wallet_basepath` (Configuración → LLM Model Proxies). En el servidor: `ENTRA_CLIENT_ID_COMPRAS`, `ENTRA_CLIENT_SECRET_COMPRAS`, `ENTRA_CLIENT_ID_INGENIERIA` y `ENTRA_CLIENT_SECRET_INGENIERIA`. El tenant y el scope son los mismos de `ENTRA_TENANT_ID` / `ENTRA_SCOPE`.
+- **Configuración:** «Omni Gateway Base URL» (dominio común, equivale a `gateway_base_domain`) y `multimodel_wallet_basepath` (Configuración → LLM Model Proxies). En el servidor: `ENTRA_CLIENT_ID_COMPRAS`, `ENTRA_CLIENT_SECRET_COMPRAS`, `ENTRA_CLIENT_ID_INGENIERIA` y `ENTRA_CLIENT_SECRET_INGENIERIA`. El tenant y el scope son los mismos de `ENTRA_TENANT_ID` / `ENTRA_SCOPE`.
 - **Modo individual:** una identidad y un modelo.
 - **Modo matriz:** identidades × modelos en paralelo. Con todo marcado equivale a las 10 peticiones de Postman.
 - **Modelos:** Gemini 4 Carbon, Hydrogen y Neon, GPT-5.4 y Claude Haiku 5.5, más un modelo libre.
+- **Cabecera de respuesta:** se muestra `X-Model-Wallet-Selected` en cada respuesta, en la matriz y en la tabla de consumo. Para que el navegador pueda leerla, la política CORS del gateway debe incluirla en `Access-Control-Expose-Headers`.
 - **Consumo:** tabla de consumo de la sesión por identidad y modelo (peticiones, errores HTTP y tokens del campo `usage` de las respuestas).
 
 ## Servicio de token
@@ -110,7 +111,11 @@ Si el servicio de token no está disponible, «Gestionar token» permite cargar 
 - La configuración y los tokens se guardan en cookies locales, o en `localStorage` si no hay cookies (fichero abierto con doble clic).
 - El historial de actividad se mantiene sólo en memoria.
 - Las herramientas MCP de escritura requieren confirmación explícita.
-- Los scripts de colecciones Postman importadas nunca se ejecutan.
+- La configuración (incluidos los secretos del gateway) puede exportarse e importarse como fichero JSON desde Configuración → «Exportar / importar». El fichero contiene secretos en claro.
+
+## Configuración
+
+«Omni Gateway Base URL» es un único dominio que se reutiliza en Copilot Studio, Google Cloud Agent, MCP Server y LLM Model Proxies. En Google Cloud y MCP sólo se configura el path, y la página muestra la URL resultante.
 
 ## CORS del gateway
 

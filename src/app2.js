@@ -21,7 +21,7 @@ const MCPClient = {
     const operation = opt.operation || method;
     let token;
     try { token = await TokenManager.getToken(role); }
-    catch (e) { ActivityMonitor.logLocal('mcp', operation, 'auth', e.message, { role, method: 'POST', url: ConfigurationManager.get('mcpEndpoint') }); throw e; }
+    catch (e) { ActivityMonitor.logLocal('mcp', operation, 'auth', e.message, { role, method: 'POST', url: ConfigurationManager.mcpEndpoint() }); throw e; }
     const isNotif = !!opt.notification;
     const id = isNotif ? undefined : ++this.seq;
     const body = isNotif ? { jsonrpc: '2.0', method } : { jsonrpc: '2.0', id, method };
@@ -30,7 +30,7 @@ const MCPClient = {
     let rec;
     try {
       rec = await HttpClient.request({
-        module: 'mcp', operation, role, method: 'POST', url: ConfigurationManager.get('mcpEndpoint'), headers, body,
+        module: 'mcp', operation, role, method: 'POST', url: ConfigurationManager.mcpEndpoint(), headers, body,
         secrets: { Authorization: '$ENTRA_ACCESS_TOKEN' }, sseMatchId: id, timeoutMs: ConfigurationManager.num('mcpTimeout') * 1000,
         context: Object.assign({ requestId: id, mcpMethod: method, mcpSessionId: this.session(role).sessionId, protocolVersion: this.session(role).protocolVersion }, opt.context || {})
       });
@@ -137,7 +137,7 @@ const MCPClient = {
     const s = this.session(role);
     if (s.sessionId && TokenManager.isValid(role)) {
       try {
-        const rec = await HttpClient.request({ module: 'mcp', operation: 'Cerrar sesión MCP (DELETE)', role, method: 'DELETE', url: ConfigurationManager.get('mcpEndpoint'), headers: this.headers(role, TokenManager.entry(role).token), secrets: { Authorization: '$ENTRA_ACCESS_TOKEN' }, timeoutMs: 15000 });
+        const rec = await HttpClient.request({ module: 'mcp', operation: 'Cerrar sesión MCP (DELETE)', role, method: 'DELETE', url: ConfigurationManager.mcpEndpoint(), headers: this.headers(role, TokenManager.entry(role).token), secrets: { Authorization: '$ENTRA_ACCESS_TOKEN' }, timeoutMs: 15000 });
         ActivityMonitor.finalize(rec, rec.httpStatus < 400 || rec.httpStatus === 405 ? { outcome: 'success', errorMessage: rec.httpStatus === 405 ? 'El servidor no admite el cierre explícito de sesión (405).' : undefined } : {});
       } catch (_) { /* registrado en el monitor */ }
     }
@@ -245,7 +245,7 @@ function finishCard(rec) {
 
 /* ------------------------------ GoogleA2AClient ------------------------------ */
 const GoogleA2AClient = {
-  endpoint() { return ConfigurationManager.get('gcpEndpoint'); },
+  endpoint() { return ConfigurationManager.gcpEndpoint(); },
   headers() { return { client_id: ConfigurationManager.get('gcpClientId'), client_secret: ConfigurationManager.get('gcpClientSecret'), 'Content-Type': 'application/json' }; },
   secrets: { client_id: '$GCP_CLIENT_ID', client_secret: '$GCP_CLIENT_SECRET' },
   /** Contrato A2A 0.3 (message/send) — distinto del de Copilot Studio. */
@@ -281,8 +281,8 @@ const GoogleA2AClient = {
 
 /* ------------------------------ LLMProxyClient ------------------------------ */
 const LLMProxyClient = {
-  /** {{gateway_base_domain}}{{basepath}}/responses — concatenación directa, como en la colección. */
-  url(pathKey) { const b = String(ConfigurationManager.get('llmBaseDomain') || '').trim(); const p = String(ConfigurationManager.get(pathKey) || '').trim(); return (b + p).replace(/\/+$/, '') + '/responses'; },
+  /** {Omni Gateway Base URL}{basepath}/responses (equivale a {{gateway_base_domain}}{{basepath}}/responses de Postman). */
+  url(pathKey) { const p = String(ConfigurationManager.get(pathKey) || '').trim(); const u = ConfigurationManager.gwUrl(p); return u ? u.replace(/\/+$/, '') + '/responses' : ''; },
   headers() { return { client_id: ConfigurationManager.get('llmClientId'), client_secret: ConfigurationManager.get('llmClientSecret'), 'Content-Type': 'application/json' }; },
   secrets: { client_id: '$CLIENT_ID', client_secret: '$CLIENT_SECRET' },
   async call(kind, payload, signal) {
