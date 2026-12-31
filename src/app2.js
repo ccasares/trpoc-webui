@@ -326,3 +326,31 @@ const LLMProxyClient = {
     return r;
   }
 };
+
+/* ------------------------------ LLM Model Wallet ------------------------------ */
+/* Igual que las peticiones Postman «Multimodel - Wallet»: POST {{gateway_base_domain}}{{multimodel_wallet_basepath}}/responses
+   con { model, input } y Authorization: Bearer <token de Entra ID de la identidad Compras o Ingeniería>. */
+const WalletClient = {
+  async call(role, model, prompt, signal, _retried) {
+    const url = LLMProxyClient.url('llmWalletPath');
+    const op = `Model Wallet · ${ROLES[role].label} · ${model}`;
+    const miss = ConfigurationManager.missingFor('wallet');
+    if (miss.length) { const m = `Configuración incompleta: ${miss.map(f => f.label).join(', ')}.`; ActivityMonitor.logLocal('wallet', op, 'config', m, { role, method: 'POST', url, context: { modelRequested: model } }); throw new ConfigError(m); }
+    let token;
+    try { token = await TokenManager.getToken(role); }
+    catch (e) { ActivityMonitor.logLocal('wallet', op, 'auth', e.message, { role, method: 'POST', url, context: { modelRequested: model } }); throw e; }
+    const rec = await HttpClient.request({ module: 'wallet', operation: op, role, method: 'POST', url, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: { model, input: prompt }, secrets: { Authorization: '$ENTRA_ACCESS_TOKEN' }, signal, timeoutMs: ConfigurationManager.num('llmTimeout') * 1000, context: { modelRequested: model, identity: role } });
+    rec.curlHeaders = Object.assign({}, rec.curlHeaders, { Authorization: 'Bearer $ENTRA_ACCESS_TOKEN' });
+    const parsed = LLMProxyClient.parse(rec.resJson, rec);
+    const usage = { usageTotal: parsed.usage.total, usageInput: parsed.usage.input, usageOutput: parsed.usage.output };
+    if (rec.httpStatus === 401) {
+      TokenManager.invalidate(role, 'El Model Proxy (Wallet) ha devuelto HTTP 401.');
+      if (!_retried && TokenManager.canAuto(role)) { ActivityMonitor.finalize(rec, { context: { modelReturned: parsed.model } }); return this.call(role, model, prompt, signal, true); }
+    }
+    if (rec.httpStatus >= 400) { ActivityMonitor.finalize(rec, { context: Object.assign({ modelReturned: parsed.model }, usage) }); return { rec, parsed }; }
+    if (!rec.resJson) { ActivityMonitor.finalize(rec, { outcome: 'protocol_error', errorMessage: rec.resText ? 'Respuesta no JSON.' : 'Respuesta vacía.' }); return { rec, parsed }; }
+    if (parsed.error) { ActivityMonitor.finalize(rec, { outcome: 'protocol_error', errorMessage: `Error devuelto por el proxy: ${parsed.error}`, context: { modelReturned: parsed.model } }); return { rec, parsed }; }
+    ActivityMonitor.finalize(rec, { outcome: 'success', context: Object.assign({ modelReturned: parsed.model, responseId: parsed.id }, usage) });
+    return { rec, parsed };
+  }
+};

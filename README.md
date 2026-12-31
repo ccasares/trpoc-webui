@@ -9,6 +9,7 @@ Aplicación web de una sola página (HTML5 + CSS3 + JavaScript vanilla, sin fram
 - Google Cloud A2A
 - LLM Semantic Routing
 - LLM Model Routing
+- LLM Model Wallet
 - Monitor de actividad
 - Configuración
 
@@ -62,14 +63,25 @@ Los tokens de Entra ID no están ligados a un caso de uso concreto. Cada identid
 |---|---|---|
 | `colaborador` | MCP Tool Explorer | `ENTRA_CLIENT_ID_COLABORADOR`, `ENTRA_CLIENT_SECRET_COLABORADOR` |
 | `lector` | MCP Tool Explorer | `ENTRA_CLIENT_ID_LECTOR`, `ENTRA_CLIENT_SECRET_LECTOR` |
-| `compras` | Caso de uso por definir | `ENTRA_CLIENT_ID_COMPRAS`, `ENTRA_CLIENT_SECRET_COMPRAS` |
-| `ingenieria` | Caso de uso por definir | `ENTRA_CLIENT_ID_INGENIERIA`, `ENTRA_CLIENT_SECRET_INGENIERIA` |
+| `compras` | LLM Model Wallet | `ENTRA_CLIENT_ID_COMPRAS`, `ENTRA_CLIENT_SECRET_COMPRAS` |
+| `ingenieria` | LLM Model Wallet | `ENTRA_CLIENT_ID_INGENIERIA`, `ENTRA_CLIENT_SECRET_INGENIERIA` |
 
 - **Scope:** `ENTRA_TENANT_ID` y `ENTRA_SCOPE` son comunes. `ENTRA_SCOPE_<ROL>` (opcional) define un scope distinto para una identidad.
 - **Persistencia:** los tokens se guardan en cookies locales (`traf_tk_<rol>`, SameSite=Strict, Secure en HTTPS) y se recuperan al recargar la página.
 - **Renovación:** cada token se renueva automáticamente 90 s antes de caducar si el servicio de token puede obtenerlo. También se renueva tras un HTTP 401.
 - **Límite de tamaño:** las cookies viajan en cada petición y el router de Heroku limita cada cabecera a 8 KB. Si al guardar un token el total superase ~7 KB, ese token se guarda en `localStorage`.
 - **Visor JWT:** desde Configuración → «Identidades y tokens» o desde «Gestionar token» se puede ver el contenido del JWT (cabecera y payload en JSON). La decodificación es local y no verifica la firma.
+
+## LLM Model Wallet
+
+Reproduce las peticiones «Multimodel - Wallet» de la colección de Postman:
+
+- **Petición:** `POST {{gateway_base_domain}}{{multimodel_wallet_basepath}}/responses` con `{ "model": "…", "input": "…" }` y `Authorization: Bearer <token>`. El token es el de la identidad **Compras** o **Ingeniería**, que obtiene el servicio de token. No usa `client_id` / `client_secret`.
+- **Configuración:** `gateway_base_domain` y `multimodel_wallet_basepath` (Configuración → LLM Model Proxies). En el servidor: `ENTRA_CLIENT_ID_COMPRAS`, `ENTRA_CLIENT_SECRET_COMPRAS`, `ENTRA_CLIENT_ID_INGENIERIA` y `ENTRA_CLIENT_SECRET_INGENIERIA`. El tenant y el scope son los mismos de `ENTRA_TENANT_ID` / `ENTRA_SCOPE`.
+- **Modo individual:** una identidad y un modelo.
+- **Modo matriz:** identidades × modelos en paralelo. Con todo marcado equivale a las 10 peticiones de Postman.
+- **Modelos:** Gemini 4 Carbon, Hydrogen y Neon, GPT-5.4 y Claude Haiku 5.5, más un modelo libre.
+- **Consumo:** tabla de consumo de la sesión por identidad y modelo (peticiones, errores HTTP y tokens del campo `usage` de las respuestas).
 
 ## Servicio de token
 

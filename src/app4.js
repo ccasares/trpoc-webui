@@ -2,7 +2,7 @@
 /* ------------------------------ UIController ------------------------------ */
 const NAV = [
   { key: 'inicio', n: '1' }, { key: 'mcp', n: '2' }, { key: 'copilot', n: '3' }, { key: 'gcp', n: '4' },
-  { key: 'semantic', n: '5' }, { key: 'models', n: '6' }, { key: 'monitor', n: '7' }, { key: 'config', n: '8' }
+  { key: 'semantic', n: '5' }, { key: 'models', n: '6' }, { key: 'wallet', n: '7' }, { key: 'monitor', n: '8' }, { key: 'config', n: '9' }
 ];
 const UIController = {
   current: null, inited: {},
@@ -12,9 +12,9 @@ const UIController = {
     nav.appendChild(h('div', { class: 'nav-label', text: 'Experiencia' }));
     NAV.forEach((it, i) => {
       if (i === 1) nav.appendChild(h('div', { class: 'nav-label', text: 'Casos de uso' }));
-      if (i === 6) nav.appendChild(h('div', { class: 'nav-label', text: 'Operación' }));
+      if (i === 7) nav.appendChild(h('div', { class: 'nav-label', text: 'Operación' }));
       const m = MODULES[it.key];
-      nav.appendChild(h('a', { href: `#/${it.key}`, 'data-nav': it.key, title: m.label, icon: m.icon }, h('span', { class: 'num', text: it.n }), h('span', { text: m.label }), ['mcp', 'copilot', 'gcp', 'semantic', 'models'].includes(it.key) ? h('span', { class: 'cnt', 'data-cnt': it.key, hidden: true }) : null));
+      nav.appendChild(h('a', { href: `#/${it.key}`, 'data-nav': it.key, title: m.label, icon: m.icon }, h('span', { class: 'num', text: it.n }), h('span', { text: m.label }), ['mcp', 'copilot', 'gcp', 'semantic', 'models', 'wallet'].includes(it.key) ? h('span', { class: 'cnt', 'data-cnt': it.key, hidden: true }) : null));
     });
     // El número va delante del icono
     $$('#nav a').forEach(a => { const num = a.querySelector('.num'); if (num) a.prepend(num); });
@@ -24,7 +24,7 @@ const UIController = {
     this.setCollapsed(!!ConfigurationManager.ui.collapsed);
     window.addEventListener('hashchange', () => this.route());
     Bus.on('activity', Util.debounce(() => this.updateCounts(), 100));
-    this.views = { inicio: HomeView, mcp: MCPView, copilot: CopilotView, gcp: GCPView, semantic: SemanticView, models: ModelsView, monitor: MonitorView, config: ConfigView };
+    this.views = { inicio: HomeView, mcp: MCPView, copilot: CopilotView, gcp: GCPView, semantic: SemanticView, models: ModelsView, wallet: WalletView, monitor: MonitorView, config: ConfigView };
     this.route();
   },
   setCollapsed(c) { $('#app').classList.toggle('collapsed', c); ConfigurationManager.ui.collapsed = c; ConfigurationManager.save(); $('#btn-collapse').setAttribute('aria-label', c ? 'Expandir menú' : 'Contraer menú'); },
@@ -40,7 +40,7 @@ const UIController = {
     $('#main').scrollTop = 0;
   },
   updateCounts() {
-    ['mcp', 'copilot', 'gcp', 'semantic', 'models'].forEach(k => { const el = $(`[data-cnt="${k}"]`); const n = ActivityMonitor.forModule(k).length; if (el) { el.hidden = !n; el.textContent = n; } });
+    ['mcp', 'copilot', 'gcp', 'semantic', 'models', 'wallet'].forEach(k => { const el = $(`[data-cnt="${k}"]`); const n = ActivityMonitor.forModule(k).length; if (el) { el.hidden = !n; el.textContent = n; } });
   }
 };
 function viewHead(eyebrow, title, desc, right) {
@@ -99,16 +99,17 @@ const HomeView = {
       ['copilot', 'Microsoft Copilot Studio', 'A2A 1.0 · SendMessage / GetTask', '#00a0df', ICON_PATHS.copilot],
       ['gcp', 'Google Cloud Agent', 'A2A 0.3 · message/send', '#469ba9', ICON_PATHS.cloud],
       ['semantic', 'LLM Proxy · Semantic Routing', 'POST /responses · sin «model»', '#8bb10a', ICON_PATHS.route],
-      ['models', 'LLM Proxy · Model Routing', 'Gemini · GPT-5.4 · Claude Haiku', '#3fb6c9', ICON_PATHS.layers]
+      ['models', 'LLM Proxy · Model Routing', 'Gemini · GPT-5.4 · Claude Haiku', '#3fb6c9', ICON_PATHS.layers],
+      ['wallet', 'LLM Proxy · Model Wallet', 'Bearer Entra ID · Compras / Ingeniería', '#e2a03f', ICON_PATHS.coins]
     ];
-    const ty = [30, 134, 238, 342, 446];
+    const BH = 74, ty = [24, 110, 196, 282, 368, 454];
     let s = `<svg viewBox="0 0 1200 540" role="img" aria-label="Diagrama de arquitectura: Técnicas Reunidas, MuleSoft Agent Fabric y destinos de IA"><defs>
       <linearGradient id="gw" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2d4560"/><stop offset="1" stop-color="#3d6680"/></linearGradient>
       <linearGradient id="trg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4f8fb"/><stop offset="1" stop-color="#e9f1f7"/></linearGradient>
       <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#74d1e0"/></marker></defs>`;
     // conexiones
     s += `<path class="flow" d="M300 270 C 360 270, 380 270, 440 270" stroke="#74d1e0" stroke-width="2.5" fill="none" marker-end="url(#arr)"/>`;
-    ty.forEach(y => { s += `<path class="flow" d="M760 270 C 820 270, 820 ${y + 42}, 880 ${y + 42}" stroke="#74d1e0" stroke-width="2" fill="none" marker-end="url(#arr)"/>`; });
+    ty.forEach(y => { s += `<path class="flow" d="M760 270 C 820 270, 820 ${y + BH / 2}, 880 ${y + BH / 2}" stroke="#74d1e0" stroke-width="2" fill="none" marker-end="url(#arr)"/>`; });
     // origen
     s += `<g><rect x="30" y="150" width="270" height="240" rx="18" fill="#fff" stroke="#d3dce5" stroke-width="1.5"/>
       <text x="165" y="186" text-anchor="middle" font-size="12" fill="#469ba9" letter-spacing="2">ORIGEN</text>
@@ -123,18 +124,18 @@ const HomeView = {
       <g transform="translate(470 66) scale(1.35)"><path fill="#fff" d="M12 0C5.373 0 0 5.373 0 12c0 6.628 5.373 12 12 12 6.628 0 12-5.373 12-12S18.627 0 12 0zm0 1.055c6.045 0 10.945 4.9 10.945 10.945S18.045 22.945 12 22.945 1.055 18.045 1.055 12c0-6.044 4.9-10.945 10.945-10.945zM7.33 4.364s-2.993 1.647-3.96 5.25c-.647 2.224-.39 4.702.903 6.914a8.957 8.957 0 0 0 3.95 3.596l.802-3.062c-1.801-.85-3.11-2.571-3.11-4.79a5.647 5.647 0 0 1 .943-3.141l3.752 5.866h2.792l3.753-5.866a5.647 5.647 0 0 1 .943 3.14c0 2.22-1.308 3.94-3.109 4.791l.802 3.062a8.957 8.957 0 0 0 3.948-3.594c1.294-2.213 1.551-4.692.904-6.916l.002.003c-.966-3.603-3.96-5.251-3.96-5.251l-.336.527-4.341 6.797h-.003L7.656 4.876z"/></g>
       <text x="514" y="82" font-size="19" font-weight="500" fill="#fff">MuleSoft Agent Fabric</text>
       <text x="514" y="104" font-size="13" fill="#bdeef6" letter-spacing="1.5">OMNI GATEWAY</text>`;
-    const chips = ['Client ID Enforcement', 'JWT Validation · Entra ID', 'MCP Gateway', 'A2A Agent Gateway', 'LLM Proxy · Semantic Routing', 'LLM Proxy · Model Routing', 'Políticas y observabilidad'];
-    chips.forEach((c, i) => { const y = 140 + i * 49; s += `<rect x="470" y="${y}" width="260" height="36" rx="18" fill="rgba(255,255,255,.1)" stroke="rgba(116,209,224,.45)"/><circle cx="490" cy="${y + 18}" r="4" fill="#9ec60d"/><text x="504" y="${y + 23}" font-size="13.5" fill="#fff">${c}</text>`; });
+    const chips = ['Client ID Enforcement', 'JWT Validation · Entra ID', 'MCP Gateway', 'A2A Agent Gateway', 'LLM Proxy · Semantic Routing', 'LLM Proxy · Model Routing', 'LLM Proxy · Model Wallet', 'Políticas y observabilidad'];
+    chips.forEach((c, i) => { const y = 134 + i * 44; s += `<rect x="470" y="${y}" width="260" height="36" rx="18" fill="rgba(255,255,255,.1)" stroke="rgba(116,209,224,.45)"/><circle cx="490" cy="${y + 18}" r="4" fill="#9ec60d"/><text x="504" y="${y + 23}" font-size="13.5" fill="#fff">${c}</text>`; });
     s += `</g>`;
     targets.forEach(([key, t, sub, col, ic], i) => {
       const y = ty[i];
-      s += `<g class="node" data-go="${key}" tabindex="0" role="button" aria-label="Abrir ${t}"><rect class="box" x="880" y="${y}" width="290" height="84" rx="14" fill="#fff" stroke="#d3dce5" stroke-width="1.5"/>
-        <rect x="880" y="${y}" width="6" height="84" rx="3" fill="${col}"/>
-        <rect x="900" y="${y + 20}" width="44" height="44" rx="11" fill="${col}" opacity=".12"/>
-        <g transform="translate(910 ${y + 30})" stroke="${col}" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round">${ic}</g>
-        <text x="958" y="${y + 38}" font-size="15" font-weight="500" fill="#24364b">${t}</text>
-        <text x="958" y="${y + 58}" font-size="11.5" fill="#6b7684">${sub}</text>
-        <text x="1150" y="${y + 47}" font-size="18" fill="#9fb3c6">›</text></g>`;
+      s += `<g class="node" data-go="${key}" tabindex="0" role="button" aria-label="Abrir ${t}"><rect class="box" x="880" y="${y}" width="290" height="${BH}" rx="14" fill="#fff" stroke="#d3dce5" stroke-width="1.5"/>
+        <rect x="880" y="${y}" width="6" height="${BH}" rx="3" fill="${col}"/>
+        <rect x="900" y="${y + 15}" width="44" height="44" rx="11" fill="${col}" opacity=".12"/>
+        <g transform="translate(910 ${y + 25})" stroke="${col}" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round">${ic}</g>
+        <text x="958" y="${y + 33}" font-size="15" font-weight="500" fill="#24364b">${t}</text>
+        <text x="958" y="${y + 53}" font-size="11.5" fill="#6b7684">${sub}</text>
+        <text x="1150" y="${y + 42}" font-size="18" fill="#9fb3c6">›</text></g>`;
     });
     s += `<text x="1025" y="20" text-anchor="middle" font-size="12" fill="#469ba9" letter-spacing="2">SISTEMAS Y SERVICIOS DE IA</text></svg>`;
     return s;
@@ -150,8 +151,8 @@ const HomeView = {
       kp('', 'clock', 'Latencia media', st.avg != null ? Util.fmtMs(st.avg) : '—', 'Medida con performance.now()'),
       kp('green', 'zap', 'Última actividad', st.last ? Util.fmtTime(st.last) : '—', st.last ? Util.ago(st.last) : 'Ninguna invocación todavía'));
     hydrateIcons(this.kpis);
-    const mods = ['mcp', 'copilot', 'gcp', 'semantic', 'models'];
-    const desc = { mcp: 'Descubrimiento e invocación dinámica de herramientas EasyVista con control por rol.', copilot: 'Agente de Copilot Studio vía A2A síncrono y asíncrono.', gcp: 'Agente de Google Cloud (ADK) vía A2A message/send.', semantic: 'El gateway selecciona el modelo según el prompt.', models: 'Un único proxy para varios proveedores y comparativa.' };
+    const mods = ['mcp', 'copilot', 'gcp', 'semantic', 'models', 'wallet'];
+    const desc = { mcp: 'Descubrimiento e invocación dinámica de herramientas EasyVista con control por rol.', copilot: 'Agente de Copilot Studio vía A2A síncrono y asíncrono.', gcp: 'Agente de Google Cloud (ADK) vía A2A message/send.', semantic: 'El gateway selecciona el modelo según el prompt.', models: 'Un único proxy para varios proveedores y comparativa.', wallet: 'Modelos por identidad de Entra ID (Compras / Ingeniería) con consumo por área.' };
     this.mods.replaceChildren(...mods.map(k => {
       const miss = k === 'mcp' ? ConfigurationManager.missingFor('mcp').concat(TokenManager.isValid('colaborador') || TokenManager.isValid('lector') ? [] : [{ label: 'token' }]) : ConfigurationManager.missingFor(k);
       const st2 = ActivityMonitor.stats(ActivityMonitor.forModule(k));

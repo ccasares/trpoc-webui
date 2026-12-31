@@ -181,7 +181,9 @@ const ROLES = {
 };
 /* Identidades seleccionables en el MCP Tool Explorer. El resto se usará en otros casos de uso. */
 const MCP_ROLES = ['colaborador', 'lector'];
-const ROLE_USES = { colaborador: 'MCP Tool Explorer', lector: 'MCP Tool Explorer', compras: 'Caso de uso pendiente de definir', ingenieria: 'Caso de uso pendiente de definir' };
+const ROLE_USES = { colaborador: 'MCP Tool Explorer', lector: 'MCP Tool Explorer', compras: 'LLM Model Wallet', ingenieria: 'LLM Model Wallet' };
+/* Identidades del caso de uso LLM Model Wallet (colección Postman «Multimodel - Wallet»). */
+const WALLET_ROLES = ['compras', 'ingenieria'];
 const roleCap = (r) => r.charAt(0).toUpperCase() + r.slice(1);
 /** Variables de entorno del servidor (Heroku Config Vars) de cada identidad. */
 const roleEnv = (role) => ({ id: `ENTRA_CLIENT_ID_${role.toUpperCase()}`, secret: `ENTRA_CLIENT_SECRET_${role.toUpperCase()}` });
@@ -194,6 +196,7 @@ const MODULES = {
   gcp: { label: 'Google Cloud Agent', icon: 'cloud', color: '#469ba9' },
   semantic: { label: 'LLM Semantic Routing', icon: 'route', color: '#9ec60d' },
   models: { label: 'LLM Model Routing', icon: 'layers', color: '#74d1e0' },
+  wallet: { label: 'LLM Model Wallet', icon: 'coins', color: '#e2a03f' },
   monitor: { label: 'Monitor de actividad', icon: 'activity' },
   config: { label: 'Configuración', icon: 'gear' }
 };
@@ -204,6 +207,7 @@ const AppState = {
   gcp: { epoch: 0, contextId: null, taskId: null, taskState: null, busy: false, usage: null, agentCard: null, lastLatency: null },
   semantic: { busy: false, last: null, expected: null },
   models: { tab: 'single', selected: null, compareSel: [], busy: false, last: null, compare: null },
+  wallet: { role: 'compras', tab: 'single', selected: null, matrixSel: [], matrixRoles: ['compras', 'ingenieria'], busy: false, last: null, matrix: null, custom: '' },
   monitor: { filterModule: '', filterOutcome: '', q: '', sort: 'ts', dir: 'desc', expanded: new Set() },
   importReport: null
 };
@@ -214,13 +218,21 @@ const DEFAULT_MODELS = [
   { id: 'msfoundryopenai/gpt-5.4', label: 'Azure AI Foundry GPT-5.4', provider: 'Azure AI Foundry (OpenAI)', source: 'Postman · Model routing (gpt-5.4)' },
   { id: 'anthropic/claude-haiku-5-5', label: 'Anthropic Claude Haiku 5.5', provider: 'Anthropic', source: 'Postman · Model routing (gpt-5.4 nano -fallback-) — el payload solicita este modelo' }
 ];
+/* Modelos de las peticiones «Multimodel - Wallet» de Postman (valor del atributo «model» de cada payload). */
+const WALLET_MODELS = [
+  { id: 'custom-gemini/gemini-4-carbon', label: 'Google Gemini 4 Carbon', provider: 'Google Gemini', source: 'Postman · Multimodel - Wallet (gemini-4-carbon)' },
+  { id: 'custom-gemini/gemini-4-hydrogen', label: 'Google Gemini 4 Hydrogen', provider: 'Google Gemini', source: 'Postman · Multimodel - Wallet (gemini-4-hydrogen)' },
+  { id: 'custom-gemini/gemini-4-neon', label: 'Google Gemini 4 Neon', provider: 'Google Gemini', source: 'Postman · Multimodel - Wallet (gemini-4-neon)' },
+  { id: 'msfoundryopenai/gpt-5.4', label: 'Azure AI Foundry GPT-5.4', provider: 'Azure AI Foundry (OpenAI)', source: 'Postman · Multimodel - Wallet (gpt-5.4)' },
+  { id: 'anthropic/claude-haiku-5-5', label: 'Anthropic Claude Haiku 5.5', provider: 'Anthropic', source: 'Postman · Multimodel - Wallet (gpt-5.4 nano -fallback-) — el payload solicita este modelo' }
+];
 const PROVIDER_NAMES = { 'custom-gemini': 'Google Gemini', gemini: 'Google Gemini', google: 'Google', msfoundryopenai: 'Azure AI Foundry (OpenAI)', azure: 'Azure', openai: 'OpenAI', anthropic: 'Anthropic', bedrock: 'AWS Bedrock', mistral: 'Mistral' };
 
 const CONFIG_GROUPS = [
   { key: 'general', title: 'Omni Gateway (general)', icon: 'gateway', desc: 'Parámetros comunes de MuleSoft Omni Gateway utilizados por Copilot Studio A2A.' },
   { key: 'copilot', title: 'Copilot Studio', icon: 'copilot', desc: 'Agente de Microsoft Copilot Studio expuesto mediante A2A a través de Omni Gateway.' },
   { key: 'gcp', title: 'Google Cloud Agent', icon: 'cloud', desc: 'Agente de Google Cloud (ADK / Agent Engine) expuesto mediante A2A a través de Omni Gateway.' },
-  { key: 'llm', title: 'LLM Model Proxies', icon: 'layers', desc: 'Model Proxies de MuleSoft para Semantic Routing y Model Routing.' },
+  { key: 'llm', title: 'LLM Model Proxies', icon: 'layers', desc: 'Model Proxies de MuleSoft para Semantic Routing, Model Routing y Model Wallet.' },
   { key: 'mcp', title: 'MCP Server', icon: 'tool', desc: 'MCP Server de EasyVista protegido mediante Bearer Token de Microsoft Entra ID (identidades Colaborador y Lector).' },
   { key: 'entra', title: 'Identidades y Entra ID', icon: 'shield', desc: 'Identidades de Microsoft Entra ID (client_credentials) compartidas por todos los casos de uso. Cada identidad tiene su propio token. Tenant, scope y credenciales se configuran sólo en el servidor (variables de entorno de Heroku).' },
   { key: 'http', title: 'Red y tiempos', icon: 'clock', desc: 'Timeouts de las invocaciones HTTP.' }
@@ -239,9 +251,10 @@ const CONFIG_FIELDS = [
   { key: 'gcpClientSecret', group: 'gcp', label: 'Client Secret', sensitive: true, secret: true, required: ['gcp'] },
   { key: 'gcpSessionId', group: 'gcp', label: 'Session ID (metadata.sessionId)', sensitive: true, hint: 'Valor enviado en params.metadata.sessionId. Se importa del payload de la colección. Si se deja vacío no se envía metadata.' },
 
-  { key: 'llmBaseDomain', pm: 'gateway_base_domain', group: 'llm', label: 'gateway_base_domain', type: 'url', persist: true, placeholder: 'https://…', required: ['semantic', 'models'], hint: 'La URL se compone como {{gateway_base_domain}}{{basepath}}/responses (concatenación directa, igual que en Postman).' },
+  { key: 'llmBaseDomain', pm: 'gateway_base_domain', group: 'llm', label: 'gateway_base_domain', type: 'url', persist: true, placeholder: 'https://…', required: ['semantic', 'models', 'wallet'], hint: 'La URL se compone como {{gateway_base_domain}}{{basepath}}/responses (concatenación directa, igual que en Postman).' },
   { key: 'llmSemanticPath', pm: 'multimodal_semanticrouting_basepath', group: 'llm', label: 'multimodal_semanticrouting_basepath', persist: true, placeholder: '/…', required: ['semantic'] },
   { key: 'llmModelPath', pm: 'multimodel_modelrouting_basepath', group: 'llm', label: 'multimodel_modelrouting_basepath', persist: true, placeholder: '/…', required: ['models'] },
+  { key: 'llmWalletPath', pm: 'multimodel_wallet_basepath', group: 'llm', label: 'multimodel_wallet_basepath', persist: true, placeholder: '/…', required: ['wallet'], hint: 'Model Wallet: {{gateway_base_domain}}{{multimodel_wallet_basepath}}/responses con el Bearer token de Entra ID de la identidad (Compras o Ingeniería). No usa client_id / client_secret.' },
   { key: 'llmClientId', pm: 'client_id', group: 'llm', label: 'client_id', sensitive: true, required: ['semantic', 'models'] },
   { key: 'llmClientSecret', pm: 'client_secret', group: 'llm', label: 'client_secret', sensitive: true, secret: true, required: ['semantic', 'models'] },
   { key: 'llmTimeout', group: 'llm', label: 'Timeout de invocaciones LLM (s)', type: 'number', persist: true, def: 120, min: 5, max: 600 },
@@ -402,7 +415,8 @@ const PostmanImporter = {
       // Scripts: nunca se ejecutan. Se reconocen los patrones conocidos.
       (it.event || []).forEach(ev => {
         const code = ((ev.script && ev.script.exec) || []).join('\n').trim(); if (!code) return;
-        if (/result\.task\.(id|contextId)/.test(code)) rep.notes.push(`Script «${ev.listen}» de «${name}» reconocido (extrae result.task.id / result.task.contextId). La aplicación reproduce esta lógica con código propio; el script no se ejecuta.`);
+        if (/login\.microsoftonline\.com/.test(code) && /client_credentials/.test(code)) { if (!rep._entraScript) { rep._entraScript = true; rep.notes.push(`Scripts «${ev.listen}» de obtención de token de Entra ID reconocidos (p. ej. «${name}»). No se ejecutan ni se importan sus identificadores: la aplicación obtiene el token con el servicio de token del servidor (variables de entorno ENTRA_*).`); } }
+        else if (/result\.task\.(id|contextId)/.test(code)) rep.notes.push(`Script «${ev.listen}» de «${name}» reconocido (extrae result.task.id / result.task.contextId). La aplicación reproduce esta lógica con código propio; el script no se ejecuta.`);
         else rep.warnings.push(`Script «${ev.listen}» de «${name}» no reconocido: no se ejecuta.`);
       });
       if (/\/mcp\b/i.test(url) || it.protocol === 'mcp' || /mcp/i.test(it.type || '')) mcpFound = true;
@@ -422,10 +436,14 @@ const PostmanImporter = {
         const label = (name.match(/\(([^)]+)\)/) || [])[1];
         if (label && !body.model.toLowerCase().includes(label.split(/\s/)[0].toLowerCase())) rep.warnings.push(`La petición «${name}» solicita en su payload el modelo «${body.model}». Se utiliza el valor del payload como fuente de verdad.`);
       }
+      if (/Wallet/i.test(name) && body && body.model) {
+        if (!WALLET_MODELS.some(m => m.id === body.model)) rep.warnings.push(`La petición «${name}» usa el modelo «${body.model}», que no está en la lista de modelos de Model Wallet: puede indicarse como «Otro modelo» en la vista.`);
+        if (body.input) rep.prompts.wallet = body.input;
+      }
       if (/Semantic routing/i.test(name) && body && body.input) { const c = (name.match(/\(([^)]+)\)/) || [])[1] || 'Otro'; (rep.prompts.semantic = rep.prompts.semantic || []).push({ cat: c, text: body.input }); }
       if (body && body.method === 'SendMessage') { const t = Util.get(body, 'params.message.parts.0.text'); if (t) (rep.prompts.copilot = rep.prompts.copilot || []).push(t); }
     });
-    if (!mcpFound) rep.warnings.push('La colección no contiene peticiones MCP ni el script «Before connect» (las peticiones MCP de Postman no se exportan en el formato v2.1). Tenant ID, Client IDs y scope de Entra ID deben configurarse manualmente.');
+    if (!mcpFound) rep.warnings.push('La colección no contiene peticiones MCP ni el script «Before connect» (las peticiones MCP de Postman no se exportan en el formato v2.1). Tenant ID, Client IDs, secretos y scope de Entra ID se configuran como variables de entorno del servidor.');
     ConfigurationManager.save();
     return this.finish(rep);
   },
@@ -449,7 +467,7 @@ const PostmanImporter = {
   },
   finish(rep) {
     rep.missing = {};
-    ['mcp', 'copilot', 'gcp', 'semantic', 'models'].forEach(m => { const miss = ConfigurationManager.missingFor(m); if (miss.length) rep.missing[m] = miss.map(f => f.label); });
+    ['mcp', 'copilot', 'gcp', 'semantic', 'models', 'wallet'].forEach(m => { const miss = ConfigurationManager.missingFor(m); if (miss.length) rep.missing[m] = miss.map(f => f.label); });
     Bus.emit('config', { key: '*' }); Bus.emit('models');
     return rep;
   }

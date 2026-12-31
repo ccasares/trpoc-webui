@@ -447,13 +447,180 @@ const ModelsView = {
   }
 };
 
+/* ------------------------------ LLM Model Wallet ------------------------------ */
+const WalletView = {
+  init(root) {
+    this.root = root;
+    root.appendChild(viewHead('Caso de uso · LLM Model Proxy', 'LLM Model Wallet', 'Acceso a varios modelos y proveedores a través de un Model Proxy de MuleSoft, autenticado con la identidad de Entra ID de cada área (Compras o Ingeniería). Cada petición lleva el Bearer token de la identidad seleccionada, de modo que el gateway puede aplicar a cada una sus propios permisos y consumos.'));
+    this.cfg = h('div'); root.appendChild(this.cfg);
+    this.idCard = h('div', { class: 'card card-pad stack mt' }); root.appendChild(this.idCard);
+    this.tabs = h('div', { class: 'tabs mt' }); this.body = h('div'); this.usage = h('div', { class: 'mt' });
+    root.append(this.tabs, this.body, this.usage, Inspector.create('wallet'));
+    this.prompt = h('textarea', { class: 'textarea', rows: 3, 'aria-label': 'Prompt' }); this.prompt.value = 'What is the forecast for the next December 24th in Madrid?';
+    this.prompt.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (AppState.wallet.tab === 'single' ? this.runSingle() : this.runMatrix()); });
+    const S = AppState.wallet; if (!S.selected) S.selected = WALLET_MODELS[0].id; if (!S.matrixSel.length) S.matrixSel = WALLET_MODELS.map(m => m.id);
+    this.render();
+    Bus.on('config', () => this.refreshCfg()); Bus.on('token', () => this.paintIdentity());
+    Bus.on('activity', Util.debounce(() => { if (UIController.current === 'wallet') this.paintUsage(); }, 200));
+  },
+  onShow() { this.paintIdentity(); this.paintUsage(); },
+  refreshCfg() { this.cfg.replaceChildren(); const n = configMissingNotice('wallet'); if (n) this.cfg.appendChild(n); },
+  models() { const S = AppState.wallet; const list = WALLET_MODELS.slice(); if (S.custom && !list.some(m => m.id === S.custom)) list.push({ id: S.custom, label: S.custom, provider: providerOf(S.custom), source: 'Indicado manualmente' }); return list; },
+  render() {
+    const S = AppState.wallet; this.refreshCfg(); this.paintIdentity();
+    this.tabs.replaceChildren(...[['single', 'Petición individual', 'target'], ['matrix', 'Matriz identidades × modelos', 'compare']].map(([k, l, ic]) => h('button', { class: S.tab === k ? 'on' : '', icon: ic, onclick: () => { S.tab = k; this.render(); } }, l)));
+    $$('button svg', this.tabs).forEach(x => { x.style.width = '17px'; x.style.height = '17px'; });
+    this.body.replaceChildren(S.tab === 'single' ? this.single() : this.matrixView());
+    this.paintUsage();
+  },
+  /* Identidades: selector (modo individual) + estado del token de cada una */
+  paintIdentity() {
+    if (!this.idCard) return;
+    const S = AppState.wallet;
+    const opt = (k) => {
+      const r = ROLES[k], st = TokenManager.status(k), on = S.role === k;
+      return h('button', { class: `role-opt ${on ? 'on' : ''}`, type: 'button', role: 'radio', 'aria-checked': String(on), onclick: () => { S.role = k; this.paintIdentity(); } },
+        h('span', { class: 'ri', icon: r.icon }), h('span', { style: { minWidth: 0 } }, h('b', { text: r.label }), h('span', { class: 'row', style: { gap: '6px', fontSize: '12px' } }, h('span', { class: `dot ${st.cls}` }), h('span', { text: st.e && st.e.exp && st.rem > 0 ? `${st.label} · expira ${Util.fmtTime(st.e.exp)}` : st.label }))));
+    };
+    const role = S.role, e = TokenManager.entry(role);
+    const getBtn = h('button', { class: 'btn btn-ghost btn-sm', icon: 'key', onclick: async () => {
+      UI.busy(getBtn, true, 'Solicitando…');
+      try { if (TokenManager.backend.state !== 'ok') await TokenManager.probeBackend(); const miss = TokenManager.missingAuto(role); if (miss.length) { UI.toast(`No se puede obtener el token de ${ROLES[role].label}`, TokenManager.backend.state === 'ok' ? `Variables de entorno pendientes en el servidor: ${miss.join(', ')}.` : (TokenManager.backend.error || ''), 'warn', 10000); return; } await TokenManager.getToken(role, { force: true }); UI.toast(`Token obtenido · ${ROLES[role].label}`, '', 'ok', 2500); }
+      catch (er) { UI.toast(`No se ha podido obtener el token · ${ROLES[role].label}`, er.message, 'err', 10000); }
+      finally { if (getBtn.isConnected) UI.busy(getBtn, false); }
+    } }, e ? 'Renovar token' : 'Obtener token');
+    const missBy = TokenManager.backend.state === 'ok' ? WALLET_ROLES.map(r => [r, TokenManager.missingAuto(r)]).filter(([, m]) => m.length) : [];
+    this.idCard.replaceChildren(
+      h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Identidad de Entra ID' }), getBtn,
+        h('button', { class: 'btn btn-ghost btn-sm', icon: 'json', disabled: !e, onclick: () => JwtViewer.open(role) }, 'Ver JWT'),
+        h('button', { class: 'btn btn-ghost btn-sm', icon: 'gear', onclick: () => UI.modal({ title: `Access token · ${ROLES[role].label}`, body: TokenPanel(role) }) }, 'Gestionar')),
+      h('div', { class: 'role-pick', role: 'radiogroup', 'aria-label': 'Identidad' }, WALLET_ROLES.map(opt)),
+      missBy.length ? h('div', { class: 'notice warn', icon: 'alert' }, h('div', null, h('p', { text: 'Variables de entorno pendientes en el servidor (Heroku Config Vars):' }), h('ul', { style: { margin: '4px 0 0', paddingLeft: '1.2em' } }, missBy.map(([r, m]) => h('li', null, h('b', { style: { fontWeight: 500 }, text: `${ROLES[r].label}: ` }), h('span', { class: 'mono small', text: m.join(', ') })))))) : null,
+      h('div', { class: 'small muted', text: 'El token se obtiene con el servicio de token del servidor (client_credentials), se guarda en cookies locales y se renueva automáticamente antes de caducar. En el modo matriz se usan las identidades marcadas en la matriz.' }));
+    hydrateIcons(this.idCard);
+  },
+  grid(multi) {
+    const S = AppState.wallet;
+    return h('div', { class: 'model-grid' }, this.models().map(m => {
+      const on = multi ? S.matrixSel.includes(m.id) : S.selected === m.id;
+      return h('button', { class: `model-opt ${on ? 'on' : ''}`, type: 'button', role: multi ? 'checkbox' : 'radio', 'aria-checked': String(on), title: m.source || '', onclick: () => { if (multi) S.matrixSel = on ? S.matrixSel.filter(x => x !== m.id) : S.matrixSel.concat(m.id); else S.selected = m.id; this.render(); } },
+        modelBadge(m), h('span', { style: { minWidth: '0' } }, h('b', { text: m.label || m.id }), h('code', { text: m.id })), multi ? h('span', { class: 'chk', icon: on ? 'check' : null }) : null);
+    }));
+  },
+  customInput() {
+    const S = AppState.wallet;
+    const inp = h('input', { class: 'input mono', placeholder: 'Otro modelo, p. ej. proveedor/modelo', value: S.custom || '', spellcheck: 'false', autocomplete: 'off' });
+    const add = () => { const v = inp.value.trim(); if (!v) return; S.custom = v; S.selected = v; if (!S.matrixSel.includes(v)) S.matrixSel = S.matrixSel.concat(v); this.render(); };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
+    return h('div', { class: 'row' }, h('div', { class: 'grow' }, inp), h('button', { class: 'btn btn-ghost btn-sm', icon: 'plus', onclick: add }, 'Usar este modelo'));
+  },
+  single() {
+    this.btn1 = h('button', { class: 'btn btn-primary', icon: 'play', onclick: () => this.runSingle() }, 'Ejecutar');
+    this.out1 = h('div', { class: 'mt' }); this.paintSingle();
+    return h('div', null, h('div', { class: 'card card-pad stack' }, h('h3', { text: 'Modelo' }), this.grid(false), this.customInput(),
+      h('div', { class: 'flabel', text: 'Prompt' }), this.prompt,
+      h('div', { class: 'row' }, this.btn1, h('span', { class: 'small muted', text: 'Payload: { "model": "…", "input": "…" } · Authorization: Bearer <token de la identidad>' }))), this.out1);
+  },
+  async runSingle() {
+    const S = AppState.wallet; const p = this.prompt.value.trim(); const m = S.selected, role = S.role;
+    if (!m) { UI.toast('Seleccione un modelo', '', 'warn'); return; } if (!p) { UI.toast('Introduzca un prompt', '', 'warn'); return; }
+    if (S.busy) return; S.busy = true; UI.busy(this.btn1, true, 'Invocando…');
+    this.out1.replaceChildren(h('div', { class: 'card card-pad row' }, h('span', { class: 'spinner' }), h('span', { text: `Invocando ${m} como ${ROLES[role].label}…` })));
+    try { const r = await WalletClient.call(role, m, p); S.last = Object.assign(r, { model: m, role }); }
+    catch (e) { S.last = { error: e, rec: e.rec, model: m, role }; }
+    finally { S.busy = false; UI.busy(this.btn1, false); this.paintSingle(); }
+  },
+  paintSingle() {
+    const L = AppState.wallet.last; if (!this.out1) return; this.out1.replaceChildren(); if (!L) return;
+    if (L.error) { this.out1.appendChild(h('div', { class: 'card card-pad stack' }, h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Respuesta' }), h('span', { class: 'tag slate', text: `Identidad: ${ROLES[L.role].label}` })), UI.errorNotice(L.error))); return; }
+    this.out1.appendChild(h('div', { class: 'card card-pad stack' },
+      h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Respuesta' }), h('span', { class: 'tag slate', text: `Identidad: ${ROLES[L.role].label}` }), UI.httpTag(L.rec.httpStatus), UI.outcomeTag(L.rec)),
+      llmMeta(L.parsed, L.rec, L.model), L.rec.outcome === 'success' ? ModelsView.fallbackInfo(L.model, L.parsed) : null,
+      h('hr', { style: { border: 0, borderTop: '1px solid var(--line)', margin: '4px 0' } }), llmResultBody(L.parsed, L.rec)));
+  },
+  matrixView() {
+    const S = AppState.wallet;
+    this.btn2 = h('button', { class: 'btn btn-primary', icon: 'compare', onclick: () => this.runMatrix() }, 'Ejecutar matriz');
+    this.out2 = h('div', { class: 'mt' }); this.paintMatrix();
+    const roleChk = (k) => { const on = S.matrixRoles.includes(k); return h('button', { class: `model-opt ${on ? 'on' : ''}`, type: 'button', role: 'checkbox', 'aria-checked': String(on), onclick: () => { S.matrixRoles = on ? S.matrixRoles.filter(x => x !== k) : S.matrixRoles.concat(k); this.render(); } }, h('div', { class: 'mo-ic', style: { background: 'var(--tr-slate)' }, icon: ROLES[k].icon }), h('span', null, h('b', { text: ROLES[k].label }), h('code', { text: TokenManager.status(k).label })), h('span', { class: 'chk', icon: on ? 'check' : null })); };
+    return h('div', null, h('div', { class: 'card card-pad stack' },
+      h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Identidades' }), h('span', { class: 'small muted', text: 'Equivale a ejecutar las peticiones «Multimodel - Wallet» de Postman' })),
+      h('div', { class: 'model-grid' }, WALLET_ROLES.map(roleChk)),
+      h('h3', { text: 'Modelos' }), this.grid(true), this.customInput(),
+      h('div', { class: 'flabel', text: 'Prompt (el mismo para todas las combinaciones)' }), this.prompt,
+      h('div', { class: 'row' }, this.btn2, h('span', { class: 'small muted', text: `${S.matrixRoles.length} identidad(es) × ${S.matrixSel.length} modelo(s) = ${S.matrixRoles.length * S.matrixSel.length} petición(es) en paralelo` }))), this.out2);
+  },
+  async runMatrix() {
+    const S = AppState.wallet; const p = this.prompt.value.trim();
+    const models = S.matrixSel.filter(id => this.models().some(m => m.id === id)); const roles = WALLET_ROLES.filter(r => S.matrixRoles.includes(r));
+    if (!roles.length) { UI.toast('Seleccione al menos una identidad', '', 'warn'); return; } if (!models.length) { UI.toast('Seleccione al menos un modelo', '', 'warn'); return; } if (!p) { UI.toast('Introduzca un prompt', '', 'warn'); return; }
+    if (S.busy) return; S.busy = true; UI.busy(this.btn2, true, `Invocando ${roles.length * models.length} combinación(es)…`);
+    // Obtener primero el token de cada identidad (una sola petición por identidad)
+    for (const r of roles) { try { await TokenManager.getToken(r); } catch (_) { /* el error se mostrará en cada celda */ } }
+    const cells = []; roles.forEach(r => models.forEach(m => cells.push({ role: r, model: m, pending: true })));
+    S.matrix = { prompt: p, roles, models, cells }; this.paintMatrix();
+    await Promise.allSettled(cells.map((c, i) => WalletClient.call(c.role, c.model, p).then(r => { cells[i] = Object.assign(r, { role: c.role, model: c.model }); this.paintMatrix(); }, e => { cells[i] = { role: c.role, model: c.model, error: e, rec: e.rec }; this.paintMatrix(); })));
+    S.busy = false; UI.busy(this.btn2, false); this.paintMatrix();
+    const ok = cells.filter(c => c.rec && c.rec.outcome === 'success').length;
+    UI.toast('Matriz finalizada', `${ok} de ${cells.length} combinación(es) correctas`, ok === cells.length ? 'ok' : 'warn');
+  },
+  paintMatrix() {
+    const M = AppState.wallet.matrix; if (!this.out2) return; this.out2.replaceChildren(); if (!M) return;
+    const label = (id) => { const m = this.models().find(x => x.id === id); return m ? m.label : id; };
+    const cellOf = (r, m) => M.cells.find(c => c.role === r && c.model === m);
+    const cellView = (c) => {
+      if (!c || c.pending) return h('div', { class: 'row', style: { gap: '6px' } }, h('span', { class: 'spinner' }), h('span', { class: 'small muted', text: 'En curso…' }));
+      const rec = c.rec, ok = rec && rec.outcome === 'success', u = c.parsed && c.parsed.usage;
+      return h('button', { class: 'btn btn-ghost btn-sm', style: { width: '100%', justifyContent: 'flex-start', flexDirection: 'column', alignItems: 'flex-start', gap: '2px', height: 'auto', padding: '8px 10px', whiteSpace: 'normal', textAlign: 'left' }, title: 'Ver detalle', onclick: () => this.cellModal(c) },
+        h('span', { class: 'row', style: { gap: '6px' } }, h('span', { class: `dot ${ok ? 'ok' : 'err'}` }), h('b', { style: { fontWeight: 500 }, text: rec && rec.httpStatus != null ? `HTTP ${rec.httpStatus}` : (c.error ? (c.error.kind === 'auth' ? 'Sin token' : 'Error') : '—') })),
+        h('span', { class: 'tiny muted', text: ok ? `${rec.duration != null ? Util.fmtMs(rec.duration) : ''}${u && u.total != null ? ` · ${u.total} tokens` : ''}` : Util.trunc((c.error && c.error.message) || (rec && rec.errorMessage) || '', 70) }));
+    };
+    const table = h('div', { class: 'rtable-wrap' }, h('table', { class: 'rtable' },
+      h('thead', null, h('tr', null, h('th', { text: 'Modelo' }), M.roles.map(r => h('th', { text: ROLES[r].label })))),
+      h('tbody', null, M.models.map(m => h('tr', null, h('td', null, h('b', { style: { fontWeight: 500, display: 'block' }, text: label(m) }), h('code', { class: 'tiny muted', text: m })), M.roles.map(r => h('td', { style: { minWidth: '190px' } }, cellView(cellOf(r, m)))))))));
+    const done = M.cells.filter(c => !c.pending && c.rec && c.rec.duration != null);
+    const maxLat = Math.max(1, ...done.map(c => c.rec.duration));
+    const lat = h('div', { class: 'bars' }, done.map(c => h('div', { class: 'bar-row' }, h('span', { class: 'bl', title: c.model, text: `${ROLES[c.role].label} · ${label(c.model)}` }), h('div', { class: 'bar-track' }, h('div', { class: `bar-fill ${c.rec.outcome === 'success' ? '' : 'err'}`, style: { width: `${Math.max(2, c.rec.duration / maxLat * 100)}%` } })), h('span', { class: 'bv', text: Util.fmtMs(c.rec.duration) }))));
+    this.out2.append(h('div', { class: 'card card-pad stack' }, h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Resultados por identidad y modelo' }), h('span', { class: 'small muted', text: 'Pulse una celda para ver la respuesta' })), table),
+      h('div', { class: 'card card-pad stack mt' }, h('h3', { text: 'Latencia' }), done.length ? lat : h('div', { class: 'small muted', text: 'Esperando resultados…' })));
+  },
+  cellModal(c) {
+    const body = c.error ? UI.errorNotice(c.error) : h('div', { class: 'stack' }, h('div', { class: 'row' }, UI.httpTag(c.rec.httpStatus), UI.outcomeTag(c.rec)), llmMeta(c.parsed, c.rec, c.model), c.rec.outcome === 'success' ? ModelsView.fallbackInfo(c.model, c.parsed) : null, llmResultBody(c.parsed, c.rec), h('div', { class: 'small muted', text: `Petición #${c.rec.id}: detalle completo (cabeceras, cuerpo y curl) en el inspector técnico al final de la página.` }));
+    UI.modal({ title: `${ROLES[c.role].label} · ${c.model}`, body });
+  },
+  /* Consumo de la sesión por identidad (calculado a partir de las respuestas reales registradas en el monitor) */
+  paintUsage() {
+    if (!this.usage) return;
+    const recs = ActivityMonitor.forModule('wallet').filter(r => r.role && r.outcome !== 'pending');
+    if (!recs.length) { this.usage.replaceChildren(); return; }
+    const rows = [];
+    WALLET_ROLES.forEach(role => {
+      const mine = recs.filter(r => r.role === role); if (!mine.length) return;
+      const models = [...new Set(mine.map(r => (r.context && r.context.modelRequested) || '—'))];
+      models.forEach(m => {
+        const rs = mine.filter(r => ((r.context && r.context.modelRequested) || '—') === m);
+        const ok = rs.filter(r => r.outcome === 'success');
+        const sum = (k) => ok.reduce((a, r) => a + (r.context && typeof r.context[k] === 'number' ? r.context[k] : 0), 0);
+        const statuses = [...new Set(rs.filter(r => r.outcome !== 'success' && r.httpStatus).map(r => r.httpStatus))];
+        rows.push([ROLES[role].label, m, rs.length, ok.length, rs.length - ok.length, statuses.join(', ') || '—', sum('usageInput') || '—', sum('usageOutput') || '—', sum('usageTotal') || '—']);
+      });
+    });
+    const tot = (role) => recs.filter(r => r.role === role && r.outcome === 'success').reduce((a, r) => a + ((r.context && r.context.usageTotal) || 0), 0);
+    this.usage.replaceChildren(h('div', { class: 'card card-pad stack' },
+      h('div', { class: 'row' }, h('h3', { class: 'grow', text: 'Consumo de la sesión por identidad' }), ...WALLET_ROLES.map(r => h('span', { class: 'tag slate', text: `${ROLES[r].label}: ${tot(r)} tokens` }))),
+      h('div', { class: 'rtable-wrap' }, h('table', { class: 'rtable' }, h('thead', null, h('tr', null, ['Identidad', 'Modelo solicitado', 'Peticiones', 'Correctas', 'Fallidas', 'HTTP de error', 'Tokens entrada', 'Tokens salida', 'Tokens total'].map(c => h('th', { text: c })))),
+        h('tbody', null, rows.map(r => h('tr', null, r.map((v, i) => h('td', { class: i === 1 ? 'mono' : '', text: String(v) }))))))),
+      h('div', { class: 'hint', text: 'Calculado en el navegador con el campo «usage» de las respuestas de esta sesión. El saldo o límite de cada wallet lo gestiona el gateway y no se muestra si no viene en la respuesta.' })));
+  }
+};
+
 /* ------------------------------ Monitor de actividad ------------------------------ */
 const MonitorView = {
   init(root) {
     root.appendChild(viewHead('Operación', 'Monitor de actividad', 'Invocaciones realizadas desde esta aplicación durante la sesión actual. No representa estadísticas globales de MuleSoft Agent Fabric ni de Anypoint Monitoring.'));
     this.kpis = h('div', { class: 'grid g5' }); this.charts = h('div', { class: 'grid g2 mt' }); this.tableBox = h('div');
     const M = AppState.monitor;
-    const modSel = h('select', { class: 'select', 'aria-label': 'Filtrar por caso de uso', onchange: () => { M.filterModule = modSel.value; this.paintTable(); } }, h('option', { value: '', text: 'Todos los casos de uso' }), ['mcp', 'copilot', 'gcp', 'semantic', 'models'].map(k => h('option', { value: k, text: MODULES[k].label })));
+    const modSel = h('select', { class: 'select', 'aria-label': 'Filtrar por caso de uso', onchange: () => { M.filterModule = modSel.value; this.paintTable(); } }, h('option', { value: '', text: 'Todos los casos de uso' }), ['mcp', 'copilot', 'gcp', 'semantic', 'models', 'wallet'].map(k => h('option', { value: k, text: MODULES[k].label })));
     const outSel = h('select', { class: 'select', 'aria-label': 'Filtrar por resultado', onchange: () => { M.filterOutcome = outSel.value; this.paintTable(); } }, h('option', { value: '', text: 'Todos los resultados' }), h('option', { value: 'ok', text: 'Correctas' }), h('option', { value: 'fail', text: 'Fallidas' }), Object.entries(OUTCOMES).map(([k, o]) => h('option', { value: k, text: `· ${o.label}` })));
     const q = h('input', { class: 'input', type: 'search', placeholder: 'Buscar operación, endpoint, modelo…', 'aria-label': 'Buscar', oninput: Util.debounce(() => { M.q = q.value.trim().toLowerCase(); this.paintTable(); }, 200) });
     const inc = h('input', { type: 'checkbox' });
@@ -472,7 +639,7 @@ const MonitorView = {
     this.kpis.replaceChildren(k('slate', 'Invocaciones', String(st.total), st.pending ? `${st.pending} en curso` : 'Sesión actual'), k('ok', 'Porcentaje de éxito', st.done ? `${Math.round(st.ok / st.done * 100)} %` : '—', `${st.ok} correctas`), k('err', 'Fallidas', String(st.fail), 'Transporte, HTTP o protocolo'), k('', 'Latencia media', st.avg != null ? Util.fmtMs(st.avg) : '—', 'Invocaciones con respuesta'), k('green', 'Última actividad', st.last ? Util.fmtTime(st.last) : '—', st.last ? Util.ago(st.last) : '—'));
   },
   paintCharts() {
-    const recs = ActivityMonitor.records; const mods = ['mcp', 'copilot', 'gcp', 'semantic', 'models'];
+    const recs = ActivityMonitor.records; const mods = ['mcp', 'copilot', 'gcp', 'semantic', 'models', 'wallet'];
     const per = mods.map(m => { const l = recs.filter(r => r.module === m); const s = ActivityMonitor.stats(l); return { m, ...s }; });
     const maxN = Math.max(1, ...per.map(p => p.total));
     const byMod = h('div', { class: 'bars' }, per.map(p => h('div', { class: 'bar-row' }, h('span', { class: 'bl', text: MODULES[p.m].label }), h('div', { class: 'bar-track', style: { display: 'flex' } }, h('div', { class: 'bar-fill b3', style: { width: `${p.ok / maxN * 100}%`, borderRadius: '8px 0 0 8px' } }), h('div', { class: 'bar-fill err', style: { width: `${p.fail / maxN * 100}%`, borderRadius: '0 8px 8px 0' } })), h('span', { class: 'bv', text: `${p.total}${p.done ? ` · ${Math.round(p.ok / p.done * 100)} %` : ''}` }))));
@@ -613,6 +780,7 @@ const ConfigView = {
     this.paint();
     const ok = reports.filter(r => !r.error).length;
     UI.toast('Importación completada', `${ok} de ${reports.length} fichero(s) importados`, ok === reports.length ? 'ok' : 'warn');
+    if (reports.some(r => r.prompts && r.prompts.wallet) && WalletView.prompt) WalletView.prompt.value = reports.find(r => r.prompts && r.prompts.wallet).prompts.wallet;
     if (reports.some(r => r.prompts && r.prompts.gcp) && GCPView.chat && !GCPView.chat.input.value) GCPView.chat.input.value = reports.find(r => r.prompts && r.prompts.gcp).prompts.gcp;
   },
   paintReport() {
@@ -624,7 +792,7 @@ const ConfigView = {
   },
   paintMissing() {
     if (!this.missingBox) return;
-    const names = { mcp: 'MCP', copilot: 'Copilot Studio', gcp: 'Google Cloud', semantic: 'Semantic Routing', models: 'Model Routing' };
+    const names = { mcp: 'MCP', copilot: 'Copilot Studio', gcp: 'Google Cloud', semantic: 'Semantic Routing', models: 'Model Routing', wallet: 'Model Wallet' };
     const rows = Object.keys(names).map(k => [names[k], ConfigurationManager.missingFor(k).map(f => f.label)]);
     this.missingBox.replaceChildren(h('div', null, h('div', { class: 'flabel', text: 'Parámetros pendientes por caso de uso' }), h('dl', { class: 'kv mt-s' }, rows.map(([k, m]) => [h('dt', { text: k }), h('dd', null, m.length ? m.map(x => h('span', { class: 'tag warn', style: { marginRight: '4px' }, text: x })) : h('span', { class: 'tag ok', text: 'Completo' }))]))));
   },
