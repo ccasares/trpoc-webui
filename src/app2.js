@@ -246,7 +246,7 @@ function finishCard(rec) {
 /* ------------------------------ GoogleA2AClient ------------------------------ */
 const GoogleA2AClient = {
   endpoint() { return ConfigurationManager.gcpEndpoint(); },
-  headers() { return { client_id: ConfigurationManager.get('gcpClientId'), client_secret: ConfigurationManager.get('gcpClientSecret'), 'Content-Type': 'application/json' }; },
+  headers() { return { client_id: ConfigurationManager.get('ogClientId'), client_secret: ConfigurationManager.get('ogClientSecret'), 'Content-Type': 'application/json' }; },
   secrets: { client_id: '$GCP_CLIENT_ID', client_secret: '$GCP_CLIENT_SECRET' },
   /** Contrato A2A 0.3 (message/send) — distinto del de Copilot Studio. */
   async send(text, { contextId = null, sessionId = null } = {}, signal) {
@@ -283,7 +283,7 @@ const GoogleA2AClient = {
 const LLMProxyClient = {
   /** {Omni Gateway Base URL}{basepath}/responses (equivale a {{gateway_base_domain}}{{basepath}}/responses de Postman). */
   url(pathKey) { const p = String(ConfigurationManager.get(pathKey) || '').trim(); const u = ConfigurationManager.gwUrl(p); return u ? u.replace(/\/+$/, '') + '/responses' : ''; },
-  headers() { return { client_id: ConfigurationManager.get('llmClientId'), client_secret: ConfigurationManager.get('llmClientSecret'), 'Content-Type': 'application/json' }; },
+  headers() { return { client_id: ConfigurationManager.get('ogClientId'), client_secret: ConfigurationManager.get('ogClientSecret'), 'Content-Type': 'application/json' }; },
   secrets: { client_id: '$CLIENT_ID', client_secret: '$CLIENT_SECRET' },
   async call(kind, payload, signal) {
     const module = kind === 'semantic' ? 'semantic' : 'models';

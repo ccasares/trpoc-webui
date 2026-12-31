@@ -228,7 +228,7 @@ const WALLET_MODELS = [
 const PROVIDER_NAMES = { 'custom-gemini': 'Google Gemini', gemini: 'Google Gemini', google: 'Google', msfoundryopenai: 'Azure AI Foundry (OpenAI)', azure: 'Azure', openai: 'OpenAI', anthropic: 'Anthropic', bedrock: 'AWS Bedrock', mistral: 'Mistral' };
 
 const CONFIG_GROUPS = [
-  { key: 'general', title: 'Omni Gateway (general)', icon: 'gateway', desc: 'Dominio común de MuleSoft Omni Gateway, reutilizado por todos los casos de uso, y credenciales del gateway para Copilot Studio A2A.' },
+  { key: 'general', title: 'Omni Gateway (general)', icon: 'gateway', desc: 'Dominio y credenciales (client_id / client_secret) comunes de MuleSoft Omni Gateway, reutilizados por todos los casos de uso.' },
   { key: 'copilot', title: 'Copilot Studio', icon: 'copilot', desc: 'Agente de Microsoft Copilot Studio expuesto mediante A2A a través de Omni Gateway.' },
   { key: 'gcp', title: 'Google Cloud Agent', icon: 'cloud', desc: 'Agente de Google Cloud (ADK / Agent Engine) expuesto mediante A2A a través de Omni Gateway.' },
   { key: 'llm', title: 'LLM Model Proxies', icon: 'layers', desc: 'Model Proxies de MuleSoft para Semantic Routing, Model Routing y Model Wallet.' },
@@ -238,23 +238,19 @@ const CONFIG_GROUPS = [
 ];
 const CONFIG_FIELDS = [
   { key: 'ogBaseUrl', group: 'general', label: 'Omni Gateway Base URL', type: 'url', persist: true, full: true, def: 'https://large-gateway-pc8vdu.2ky31l-1.deu-c1.eu1.cloudhub.io', placeholder: 'https://…', required: ['copilot', 'gcp', 'mcp', 'semantic', 'models', 'wallet'], hint: 'Dominio común de MuleSoft Omni Gateway. Se reutiliza en Copilot Studio, Google Cloud Agent, MCP Server y LLM Model Proxies (equivale a «gateway_base_domain»).' },
-  { key: 'ogClientId', group: 'general', label: 'omnigateway_client_id', sensitive: true, required: ['copilot'] },
-  { key: 'ogClientSecret', group: 'general', label: 'omnigateway_client_secret', sensitive: true, secret: true, required: ['copilot'] },
+  { key: 'ogClientId', group: 'general', label: 'client_id', sensitive: true, required: ['copilot', 'gcp', 'semantic', 'models'], hint: 'Credenciales comunes del gateway (cabeceras client_id / client_secret) para Copilot Studio, Google Cloud Agent y LLM Model Proxies (Semantic y Model Routing). Model Wallet usa el token de Entra ID.' },
+  { key: 'ogClientSecret', group: 'general', label: 'client_secret', sensitive: true, secret: true, required: ['copilot', 'gcp', 'semantic', 'models'] },
 
   { key: 'copilotBasePath', group: 'copilot', label: 'Copilot Studio API Base Path', persist: true, placeholder: 'p. ej. copilot-studio', required: ['copilot'] },
   { key: 'copilotPollInterval', group: 'copilot', label: 'Intervalo de polling (ms)', type: 'number', persist: true, def: 2500, min: 1000, max: 30000, hint: 'Intervalo inicial entre consultas GetTask. Tras 10 consultas se amplía progresivamente hasta 10 s.' },
   { key: 'copilotTaskTimeout', group: 'copilot', label: 'Timeout máximo de tareas (s)', type: 'number', persist: true, def: 180, min: 10, max: 1800, hint: 'Tiempo máximo de polling automático. Detener el polling no cancela la tarea remota.' },
 
   { key: 'gcpPath', group: 'gcp', label: 'Path del endpoint', persist: true, full: true, preview: () => ConfigurationManager.gcpEndpoint(), def: '/gcp/reasoningEngines/v1/projects/918892144379/locations/europe-west1/reasoningEngines/2688604997075075072/api/a2a/app', required: ['gcp'] },
-  { key: 'gcpClientId', group: 'gcp', label: 'Client ID', sensitive: true, required: ['gcp'] },
-  { key: 'gcpClientSecret', group: 'gcp', label: 'Client Secret', sensitive: true, secret: true, required: ['gcp'] },
   { key: 'gcpSessionId', group: 'gcp', label: 'Session ID (metadata.sessionId)', sensitive: true, hint: 'Valor enviado en params.metadata.sessionId. Si se deja vacío no se envía metadata.' },
 
   { key: 'llmSemanticPath', group: 'llm', label: 'multimodal_semanticrouting_basepath', persist: true, placeholder: '/…', required: ['semantic'], preview: () => ConfigurationManager.get('llmSemanticPath') ? LLMProxyClient.url('llmSemanticPath') : '' },
   { key: 'llmModelPath', group: 'llm', label: 'multimodel_modelrouting_basepath', persist: true, placeholder: '/…', required: ['models'], preview: () => ConfigurationManager.get('llmModelPath') ? LLMProxyClient.url('llmModelPath') : '' },
   { key: 'llmWalletPath', group: 'llm', label: 'multimodel_wallet_basepath', persist: true, placeholder: '/…', required: ['wallet'], preview: () => ConfigurationManager.get('llmWalletPath') ? LLMProxyClient.url('llmWalletPath') : '', hint: 'Model Wallet: {Omni Gateway Base URL}{multimodel_wallet_basepath}/responses con el Bearer token de Entra ID de la identidad (Compras o Ingeniería). No usa client_id / client_secret.' },
-  { key: 'llmClientId', group: 'llm', label: 'client_id', sensitive: true, required: ['semantic', 'models'] },
-  { key: 'llmClientSecret', group: 'llm', label: 'client_secret', sensitive: true, secret: true, required: ['semantic', 'models'] },
   { key: 'llmTimeout', group: 'llm', label: 'Timeout de invocaciones LLM (s)', type: 'number', persist: true, def: 120, min: 5, max: 600 },
 
   { key: 'mcpPath', group: 'mcp', label: 'Path del endpoint MCP (Streamable HTTP)', persist: true, full: true, def: '/easyvistamcpserver/mcp', required: ['mcp'], preview: () => ConfigurationManager.mcpEndpoint() },
@@ -336,6 +332,13 @@ const ConfigurationManager = {
         ['c_mcpEndpoint', 'c_gcpEndpoint', 'c_llmBaseDomain', 'models'].forEach(k => this.store.remove(k));
       }
       this.store.remove('models');
+      // Migración: credenciales por caso de uso → credenciales comunes del gateway
+      for (const [id, sec] of [['c_gcpClientId', 'c_gcpClientSecret'], ['c_llmClientId', 'c_llmClientSecret']]) {
+        const vi = this.store.get(id), vs = this.store.get(sec);
+        if (vi && this.store.get('c_ogClientId') === undefined) this.store.set('c_ogClientId', vi);
+        if (vs && this.store.get('c_ogClientSecret') === undefined) this.store.set('c_ogClientSecret', vs);
+        this.store.remove(id); this.store.remove(sec);
+      }
     } catch (_) { /* sin migración */ }
         try {
       // Migración única desde el almacenamiento anterior en localStorage
@@ -404,7 +407,10 @@ const ConfigFile = {
   apply(json) {
     if (!json || typeof json !== 'object' || json.format !== this.FORMAT || !json.values || typeof json.values !== 'object') throw new Error('El fichero no es una exportación de configuración de esta aplicación.');
     const applied = [], ignored = [];
-    Object.entries(json.values).forEach(([k, v]) => {
+    const vals = Object.assign({}, json.values);
+    // Ficheros exportados con versiones anteriores: credenciales por caso de uso → comunes
+    [['gcpClientId', 'ogClientId'], ['llmClientId', 'ogClientId'], ['gcpClientSecret', 'ogClientSecret'], ['llmClientSecret', 'ogClientSecret']].forEach(([o, n]) => { if (o in vals) { if (vals[n] === undefined || vals[n] === '') vals[n] = vals[o]; delete vals[o]; } });
+    Object.entries(vals).forEach(([k, v]) => {
       const f = CONFIG_FIELDS.find(x => x.key === k);
       if (!f || (typeof v !== 'string' && typeof v !== 'number')) { ignored.push(k); return; }
       if (f.type === 'select' && !f.options.includes(String(v))) { ignored.push(k); return; }

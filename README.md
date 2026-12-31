@@ -117,6 +117,8 @@ Si el servicio de token no está disponible, «Gestionar token» permite cargar 
 
 «Omni Gateway Base URL» es un único dominio que se reutiliza en Copilot Studio, Google Cloud Agent, MCP Server y LLM Model Proxies. En Google Cloud y MCP sólo se configura el path, y la página muestra la URL resultante.
 
+Del mismo modo, `client_id` y `client_secret` del gateway se configuran una sola vez en «Omni Gateway (general)». Se envían como cabeceras a Copilot Studio, Google Cloud Agent y LLM Semantic / Model Routing. LLM Model Wallet no los usa: se autentica con el token de Entra ID.
+
 ## CORS del gateway
 
 La política CORS del gateway MCP debe permitir las cabeceras `authorization`, `content-type`, `mcp-protocol-version` y `mcp-session-id`, y el origen de la aplicación en Heroku. Si no admite `mcp-protocol-version`, la aplicación la omite automáticamente tras el primer fallo.
