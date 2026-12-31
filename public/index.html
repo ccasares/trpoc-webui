@@ -733,7 +733,7 @@ const roleCap = (r) => r.charAt(0).toUpperCase() + r.slice(1);
 /** Variables de entorno del servidor (Heroku Config Vars) de cada identidad. */
 const roleEnv = (role) => ({ id: `ENTRA_CLIENT_ID_${role.toUpperCase()}`, secret: `ENTRA_CLIENT_SECRET_${role.toUpperCase()}` });
 /* Campos de Entra ID que antes se guardaban en el navegador: ahora sólo existen en el servidor y se eliminan del almacenamiento local. */
-const OBSOLETE_FIELDS = ['entraTenantId', 'entraTokenEndpoint', 'entraScope', 'entraGrantType', ...Object.keys(ROLES).flatMap(r => [`entraClientId${roleCap(r)}`, `entraSecret${roleCap(r)}`])];
+const OBSOLETE_FIELDS = ['gcpSessionId', 'entraTenantId', 'entraTokenEndpoint', 'entraScope', 'entraGrantType', ...Object.keys(ROLES).flatMap(r => [`entraClientId${roleCap(r)}`, `entraSecret${roleCap(r)}`])];
 const MODULES = {
   inicio: { label: 'Inicio', icon: 'home' },
   mcp: { label: 'MCP Tool Explorer', icon: 'tool', color: '#5f7997' },
@@ -791,7 +791,6 @@ const CONFIG_FIELDS = [
   { key: 'copilotTaskTimeout', group: 'copilot', label: 'Timeout máximo de tareas (s)', type: 'number', persist: true, def: 180, min: 10, max: 1800, hint: 'Tiempo máximo de polling automático. Detener el polling no cancela la tarea remota.' },
 
   { key: 'gcpPath', group: 'gcp', label: 'Path del endpoint', persist: true, full: true, preview: () => ConfigurationManager.gcpEndpoint(), def: '/gcp/reasoningEngines/v1/projects/918892144379/locations/europe-west1/reasoningEngines/2688604997075075072/api/a2a/app', required: ['gcp'] },
-  { key: 'gcpSessionId', group: 'gcp', label: 'Session ID (metadata.sessionId)', sensitive: true, hint: 'Valor enviado en params.metadata.sessionId. Si se deja vacío no se envía metadata.' },
 
   { key: 'llmSemanticPath', group: 'llm', label: 'multimodal_semanticrouting_basepath', persist: true, placeholder: '/…', required: ['semantic'], preview: () => ConfigurationManager.get('llmSemanticPath') ? LLMProxyClient.url('llmSemanticPath') : '' },
   { key: 'llmModelPath', group: 'llm', label: 'multimodel_modelrouting_basepath', persist: true, placeholder: '/…', required: ['models'], preview: () => ConfigurationManager.get('llmModelPath') ? LLMProxyClient.url('llmModelPath') : '' },
@@ -953,6 +952,7 @@ const ConfigFile = {
     if (!json || typeof json !== 'object' || json.format !== this.FORMAT || !json.values || typeof json.values !== 'object') throw new Error('El fichero no es una exportación de configuración de esta aplicación.');
     const applied = [], ignored = [];
     const vals = Object.assign({}, json.values);
+    delete vals.gcpSessionId; // parámetro eliminado
     // Ficheros exportados con versiones anteriores: credenciales por caso de uso → comunes
     [['gcpClientId', 'ogClientId'], ['llmClientId', 'ogClientId'], ['gcpClientSecret', 'ogClientSecret'], ['llmClientSecret', 'ogClientSecret']].forEach(([o, n]) => { if (o in vals) { if (vals[n] === undefined || vals[n] === '') vals[n] = vals[o]; delete vals[o]; } });
     Object.entries(vals).forEach(([k, v]) => {
@@ -1578,15 +1578,14 @@ const GoogleA2AClient = {
   headers() { return { client_id: ConfigurationManager.get('ogClientId'), client_secret: ConfigurationManager.get('ogClientSecret'), 'Content-Type': 'application/json' }; },
   secrets: { client_id: '$GCP_CLIENT_ID', client_secret: '$GCP_CLIENT_SECRET' },
   /** Contrato A2A 0.3 (message/send) — distinto del de Copilot Studio. */
-  async send(text, { contextId = null, sessionId = null } = {}, signal) {
+  async send(text, { contextId = null } = {}, signal) {
     const op = `message/send${contextId ? ' (continuación)' : ''}`;
     const miss = ConfigurationManager.missingFor('gcp');
     if (miss.length) { const m = `Configuración incompleta para Google Cloud: ${miss.map(f => f.label).join(', ')}.`; ActivityMonitor.logLocal('gcp', op, 'config', m, { method: 'POST', url: this.endpoint() }); throw new ConfigError(m); }
     const message = { role: 'user', parts: [{ text, kind: 'text' }], messageId: Util.uuid(), kind: 'message' };
     if (contextId) message.contextId = contextId;
     const payload = { jsonrpc: '2.0', id: Util.randInt(), method: 'message/send', params: { message } };
-    if (sessionId) payload.params.metadata = { sessionId };
-    const rec = await HttpClient.request({ module: 'gcp', operation: op, method: 'POST', url: this.endpoint(), headers: this.headers(), body: payload, secrets: this.secrets, context: { requestId: payload.id, sessionId, contextId, messageId: message.messageId }, signal, timeoutMs: ConfigurationManager.num('httpTimeout') * 1000 });
+    const rec = await HttpClient.request({ module: 'gcp', operation: op, method: 'POST', url: this.endpoint(), headers: this.headers(), body: payload, secrets: this.secrets, context: { requestId: payload.id, contextId, messageId: message.messageId }, signal, timeoutMs: ConfigurationManager.num('httpTimeout') * 1000 });
     if (rec.httpStatus >= 400) throw new ProtocolError(rec.errorMessage, rec);
     const j = rec.resJson;
     if (!j || typeof j !== 'object') { ActivityMonitor.finalize(rec, { outcome: 'protocol_error', errorMessage: rec.resText ? 'Respuesta no JSON.' : 'Respuesta vacía.' }); throw new ProtocolError(rec.errorMessage, rec); }
@@ -3054,15 +3053,14 @@ const GCPView = {
     this.resetChat();
     this.chat.input.value = 'This call is being made through MuleSoft Omni Gateway. Just for your information';
     this.info = h('dl', { class: 'kv small' }); this.usage = h('div');
-    this.sid = h('input', { class: 'input mono', placeholder: 'Sin sessionId (no se envía metadata)', value: ConfigurationManager.get('gcpSessionId') || '', onchange: () => { ConfigurationManager.set('gcpSessionId', this.sid.value); this.refresh(); } });
     const cardBtn = h('button', { class: 'btn btn-ghost btn-sm', icon: 'card' }, 'Consultar Agent Card'); cardBtn.addEventListener('click', () => showAgentCard(GoogleA2AClient, cardBtn));
     this.side = h('div', { class: 'side-stack' },
-      sideCard('Sesión y contexto', h('div', { class: 'field' }, h('label', { text: 'Session ID (params.metadata.sessionId)' }), this.sid, h('div', { class: 'hint', text: 'Valor importado de la colección. El agente lo registra como metadato; la continuidad de la conversación la gestiona el contextId que devuelve en cada respuesta.' })), this.info, h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'plus', onclick: () => this.newConversation() }, 'Nueva conversación'), cardBtn)),
+      sideCard('Sesión y contexto', h('div', { class: 'hint', text: 'La continuidad de la conversación la gestiona el contextId que devuelve el agente en cada respuesta.' }), this.info, h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'plus', onclick: () => this.newConversation() }, 'Nueva conversación'), cardBtn)),
       sideCard('Consumo de tokens (última respuesta)', this.usage),
-      sideCard('Agente y endpoint', h('div', { class: 'ins-url', 'data-ep': '1' }), h('div', { class: 'row' }, h('span', { class: 'method', text: 'POST' }), h('span', { class: 'tag', text: 'JSON-RPC 2.0' }), h('span', { class: 'tag info', text: 'A2A 0.3 · message/send' })), h('div', { class: 'hint', text: 'Contrato distinto al de Copilot Studio: role «user», parts con kind «text», kind «message» y metadata.sessionId.' })));
+      sideCard('Agente y endpoint', h('div', { class: 'ins-url', 'data-ep': '1' }), h('div', { class: 'row' }, h('span', { class: 'method', text: 'POST' }), h('span', { class: 'tag', text: 'JSON-RPC 2.0' }), h('span', { class: 'tag info', text: 'A2A 0.3 · message/send' })), h('div', { class: 'hint', text: 'Contrato distinto al de Copilot Studio: role «user», parts con kind «text» y kind «message».' })));
     root.appendChild(h('div', { class: 'chat-layout' }, this.chat.el, this.side));
     root.appendChild(Inspector.create('gcp'));
-    this.refresh(); Bus.on('config', () => { if (document.activeElement !== this.sid) this.sid.value = ConfigurationManager.get('gcpSessionId') || ''; this.refresh(); });
+    this.refresh(); Bus.on('config', () => this.refresh());
   },
   resetChat() { this.chat.empty(emptyState('cloud', 'Nueva conversación con Google Cloud Agent', 'El prompt inicial de la colección está cargado en el editor. Pulse Enviar para ejecutarlo.')); },
   refresh() {
@@ -3077,7 +3075,7 @@ const GCPView = {
     const S = AppState.gcp; const epoch = S.epoch;
     this.chat.user(text); const stop = this.chat.typing(); this.chat.setBusy(true);
     try {
-      const r = await GoogleA2AClient.send(text, { contextId: S.contextId, sessionId: ConfigurationManager.get('gcpSessionId') || null });
+      const r = await GoogleA2AClient.send(text, { contextId: S.contextId });
       if (epoch !== S.epoch) return;
       stop();
       const ctx = A2A.contextOf(r.task, r.message); if (ctx) S.contextId = ctx;

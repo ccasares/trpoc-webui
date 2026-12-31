@@ -188,7 +188,7 @@ const roleCap = (r) => r.charAt(0).toUpperCase() + r.slice(1);
 /** Variables de entorno del servidor (Heroku Config Vars) de cada identidad. */
 const roleEnv = (role) => ({ id: `ENTRA_CLIENT_ID_${role.toUpperCase()}`, secret: `ENTRA_CLIENT_SECRET_${role.toUpperCase()}` });
 /* Campos de Entra ID que antes se guardaban en el navegador: ahora sólo existen en el servidor y se eliminan del almacenamiento local. */
-const OBSOLETE_FIELDS = ['entraTenantId', 'entraTokenEndpoint', 'entraScope', 'entraGrantType', ...Object.keys(ROLES).flatMap(r => [`entraClientId${roleCap(r)}`, `entraSecret${roleCap(r)}`])];
+const OBSOLETE_FIELDS = ['gcpSessionId', 'entraTenantId', 'entraTokenEndpoint', 'entraScope', 'entraGrantType', ...Object.keys(ROLES).flatMap(r => [`entraClientId${roleCap(r)}`, `entraSecret${roleCap(r)}`])];
 const MODULES = {
   inicio: { label: 'Inicio', icon: 'home' },
   mcp: { label: 'MCP Tool Explorer', icon: 'tool', color: '#5f7997' },
@@ -246,7 +246,6 @@ const CONFIG_FIELDS = [
   { key: 'copilotTaskTimeout', group: 'copilot', label: 'Timeout máximo de tareas (s)', type: 'number', persist: true, def: 180, min: 10, max: 1800, hint: 'Tiempo máximo de polling automático. Detener el polling no cancela la tarea remota.' },
 
   { key: 'gcpPath', group: 'gcp', label: 'Path del endpoint', persist: true, full: true, preview: () => ConfigurationManager.gcpEndpoint(), def: '/gcp/reasoningEngines/v1/projects/918892144379/locations/europe-west1/reasoningEngines/2688604997075075072/api/a2a/app', required: ['gcp'] },
-  { key: 'gcpSessionId', group: 'gcp', label: 'Session ID (metadata.sessionId)', sensitive: true, hint: 'Valor enviado en params.metadata.sessionId. Si se deja vacío no se envía metadata.' },
 
   { key: 'llmSemanticPath', group: 'llm', label: 'multimodal_semanticrouting_basepath', persist: true, placeholder: '/…', required: ['semantic'], preview: () => ConfigurationManager.get('llmSemanticPath') ? LLMProxyClient.url('llmSemanticPath') : '' },
   { key: 'llmModelPath', group: 'llm', label: 'multimodel_modelrouting_basepath', persist: true, placeholder: '/…', required: ['models'], preview: () => ConfigurationManager.get('llmModelPath') ? LLMProxyClient.url('llmModelPath') : '' },
@@ -408,6 +407,7 @@ const ConfigFile = {
     if (!json || typeof json !== 'object' || json.format !== this.FORMAT || !json.values || typeof json.values !== 'object') throw new Error('El fichero no es una exportación de configuración de esta aplicación.');
     const applied = [], ignored = [];
     const vals = Object.assign({}, json.values);
+    delete vals.gcpSessionId; // parámetro eliminado
     // Ficheros exportados con versiones anteriores: credenciales por caso de uso → comunes
     [['gcpClientId', 'ogClientId'], ['llmClientId', 'ogClientId'], ['gcpClientSecret', 'ogClientSecret'], ['llmClientSecret', 'ogClientSecret']].forEach(([o, n]) => { if (o in vals) { if (vals[n] === undefined || vals[n] === '') vals[n] = vals[o]; delete vals[o]; } });
     Object.entries(vals).forEach(([k, v]) => {

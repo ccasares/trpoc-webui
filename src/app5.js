@@ -225,15 +225,14 @@ const GCPView = {
     this.resetChat();
     this.chat.input.value = 'This call is being made through MuleSoft Omni Gateway. Just for your information';
     this.info = h('dl', { class: 'kv small' }); this.usage = h('div');
-    this.sid = h('input', { class: 'input mono', placeholder: 'Sin sessionId (no se envía metadata)', value: ConfigurationManager.get('gcpSessionId') || '', onchange: () => { ConfigurationManager.set('gcpSessionId', this.sid.value); this.refresh(); } });
     const cardBtn = h('button', { class: 'btn btn-ghost btn-sm', icon: 'card' }, 'Consultar Agent Card'); cardBtn.addEventListener('click', () => showAgentCard(GoogleA2AClient, cardBtn));
     this.side = h('div', { class: 'side-stack' },
-      sideCard('Sesión y contexto', h('div', { class: 'field' }, h('label', { text: 'Session ID (params.metadata.sessionId)' }), this.sid, h('div', { class: 'hint', text: 'Valor importado de la colección. El agente lo registra como metadato; la continuidad de la conversación la gestiona el contextId que devuelve en cada respuesta.' })), this.info, h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'plus', onclick: () => this.newConversation() }, 'Nueva conversación'), cardBtn)),
+      sideCard('Sesión y contexto', h('div', { class: 'hint', text: 'La continuidad de la conversación la gestiona el contextId que devuelve el agente en cada respuesta.' }), this.info, h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'plus', onclick: () => this.newConversation() }, 'Nueva conversación'), cardBtn)),
       sideCard('Consumo de tokens (última respuesta)', this.usage),
-      sideCard('Agente y endpoint', h('div', { class: 'ins-url', 'data-ep': '1' }), h('div', { class: 'row' }, h('span', { class: 'method', text: 'POST' }), h('span', { class: 'tag', text: 'JSON-RPC 2.0' }), h('span', { class: 'tag info', text: 'A2A 0.3 · message/send' })), h('div', { class: 'hint', text: 'Contrato distinto al de Copilot Studio: role «user», parts con kind «text», kind «message» y metadata.sessionId.' })));
+      sideCard('Agente y endpoint', h('div', { class: 'ins-url', 'data-ep': '1' }), h('div', { class: 'row' }, h('span', { class: 'method', text: 'POST' }), h('span', { class: 'tag', text: 'JSON-RPC 2.0' }), h('span', { class: 'tag info', text: 'A2A 0.3 · message/send' })), h('div', { class: 'hint', text: 'Contrato distinto al de Copilot Studio: role «user», parts con kind «text» y kind «message».' })));
     root.appendChild(h('div', { class: 'chat-layout' }, this.chat.el, this.side));
     root.appendChild(Inspector.create('gcp'));
-    this.refresh(); Bus.on('config', () => { if (document.activeElement !== this.sid) this.sid.value = ConfigurationManager.get('gcpSessionId') || ''; this.refresh(); });
+    this.refresh(); Bus.on('config', () => this.refresh());
   },
   resetChat() { this.chat.empty(emptyState('cloud', 'Nueva conversación con Google Cloud Agent', 'El prompt inicial de la colección está cargado en el editor. Pulse Enviar para ejecutarlo.')); },
   refresh() {
@@ -248,7 +247,7 @@ const GCPView = {
     const S = AppState.gcp; const epoch = S.epoch;
     this.chat.user(text); const stop = this.chat.typing(); this.chat.setBusy(true);
     try {
-      const r = await GoogleA2AClient.send(text, { contextId: S.contextId, sessionId: ConfigurationManager.get('gcpSessionId') || null });
+      const r = await GoogleA2AClient.send(text, { contextId: S.contextId });
       if (epoch !== S.epoch) return;
       stop();
       const ctx = A2A.contextOf(r.task, r.message); if (ctx) S.contextId = ctx;

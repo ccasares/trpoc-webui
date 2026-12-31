@@ -249,15 +249,14 @@ const GoogleA2AClient = {
   headers() { return { client_id: ConfigurationManager.get('ogClientId'), client_secret: ConfigurationManager.get('ogClientSecret'), 'Content-Type': 'application/json' }; },
   secrets: { client_id: '$GCP_CLIENT_ID', client_secret: '$GCP_CLIENT_SECRET' },
   /** Contrato A2A 0.3 (message/send) — distinto del de Copilot Studio. */
-  async send(text, { contextId = null, sessionId = null } = {}, signal) {
+  async send(text, { contextId = null } = {}, signal) {
     const op = `message/send${contextId ? ' (continuación)' : ''}`;
     const miss = ConfigurationManager.missingFor('gcp');
     if (miss.length) { const m = `Configuración incompleta para Google Cloud: ${miss.map(f => f.label).join(', ')}.`; ActivityMonitor.logLocal('gcp', op, 'config', m, { method: 'POST', url: this.endpoint() }); throw new ConfigError(m); }
     const message = { role: 'user', parts: [{ text, kind: 'text' }], messageId: Util.uuid(), kind: 'message' };
     if (contextId) message.contextId = contextId;
     const payload = { jsonrpc: '2.0', id: Util.randInt(), method: 'message/send', params: { message } };
-    if (sessionId) payload.params.metadata = { sessionId };
-    const rec = await HttpClient.request({ module: 'gcp', operation: op, method: 'POST', url: this.endpoint(), headers: this.headers(), body: payload, secrets: this.secrets, context: { requestId: payload.id, sessionId, contextId, messageId: message.messageId }, signal, timeoutMs: ConfigurationManager.num('httpTimeout') * 1000 });
+    const rec = await HttpClient.request({ module: 'gcp', operation: op, method: 'POST', url: this.endpoint(), headers: this.headers(), body: payload, secrets: this.secrets, context: { requestId: payload.id, contextId, messageId: message.messageId }, signal, timeoutMs: ConfigurationManager.num('httpTimeout') * 1000 });
     if (rec.httpStatus >= 400) throw new ProtocolError(rec.errorMessage, rec);
     const j = rec.resJson;
     if (!j || typeof j !== 'object') { ActivityMonitor.finalize(rec, { outcome: 'protocol_error', errorMessage: rec.resText ? 'Respuesta no JSON.' : 'Respuesta vacía.' }); throw new ProtocolError(rec.errorMessage, rec); }
