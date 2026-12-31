@@ -266,9 +266,9 @@ const GCPView = {
 
 /* ------------------------------ LLM Semantic Routing ------------------------------ */
 const SEM_CARDS = [
-  { cat: 'Code', icon: 'code', color: '#5f7997', text: 'Implement a merge sort algorithm in Java?', src: 'Postman' },
-  { cat: 'Finance', icon: 'coins', color: '#8bb10a', text: 'What are the best options for a secured investment in Spain for 2027?', src: 'Postman' },
-  { cat: 'Fallback', icon: 'globe', color: '#469ba9', text: 'What is the forecast for the next December 24th in Madrid?', src: 'Postman' }
+  { cat: 'Code', icon: 'code', color: '#5f7997', text: 'Implement a merge sort algorithm in Java?' },
+  { cat: 'Finance', icon: 'coins', color: '#8bb10a', text: 'What are the best options for a secured investment in Spain for 2027?' },
+  { cat: 'Fallback', icon: 'globe', color: '#469ba9', text: 'What is the forecast for the next December 24th in Madrid?' }
 ];
 const SEM_EXTRA = [
   { cat: 'Code', text: 'Write a Python function that validates an IBAN and explain its complexity.' },
@@ -310,7 +310,7 @@ const SemanticView = {
     this.links = [0, 1, 2].map(() => h('div', { class: 'flink' }));
     this.flow.append(this.nodes[0], this.links[0], this.nodes[1], this.links[1], this.nodes[2], this.links[2], this.nodes[3]);
     root.appendChild(this.flow);
-    const cards = h('div', { class: 'grid g3 mt' }, SEM_CARDS.map(c => h('button', { class: 'cat-card', type: 'button', onclick: () => this.load(c) }, h('div', { class: 'cc-top' }, h('div', { class: 'cc-ic', style: { background: c.color + '1f', color: c.color }, icon: c.icon }), h('b', { class: 'grow', text: c.cat }), h('span', { class: 'tag', text: 'Postman' })), h('q', { text: c.text }))));
+    const cards = h('div', { class: 'grid g3 mt' }, SEM_CARDS.map(c => h('button', { class: 'cat-card', type: 'button', onclick: () => this.load(c) }, h('div', { class: 'cc-top' }, h('div', { class: 'cc-ic', style: { background: c.color + '1f', color: c.color }, icon: c.icon }), h('b', { class: 'grow', text: c.cat })), h('q', { text: c.text }))));
     const extra = h('details', { class: 'panel mt' }, h('summary', null, h('span', { text: 'Ejemplos adicionales (programación, finanzas y consultas generales)' })), h('div', { class: 'panel-body' }, h('div', { class: 'grid g2 mt-s' }, SEM_EXTRA.map(c => h('button', { class: 'prompt-chip', type: 'button', onclick: () => this.load(c) }, h('small', { text: `Categoría esperada: ${c.cat}` }), c.text)))));
     this.ta = h('textarea', { class: 'textarea', rows: 4, placeholder: 'Escriba un prompt o seleccione una tarjeta de demostración…', 'aria-label': 'Prompt' });
     this.ta.addEventListener('input', () => { if (AppState.semantic.expected && this.ta.value.trim() !== AppState.semantic.expected.text) { AppState.semantic.expected = null; this.paintExpected(); } });
