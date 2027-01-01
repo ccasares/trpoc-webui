@@ -278,6 +278,79 @@ const GoogleA2AClient = {
   }
 };
 
+/* ------------------------------ Microsoft Foundry Agent (vía Omni Gateway) ------------------------------ */
+/* Colección «TRD402 Mulesoft Foundry» · carpeta «2. Via MuleSoft Gateway».
+   gw_a2a_response_id y gw_previous_response_id se guardan sólo en memoria (AppState.foundry). */
+const FoundryClient = {
+  url(sub) { return ConfigurationManager.foundryUrl(sub); },
+  headers(json) { const hd = { client_id: ConfigurationManager.get('ogClientId'), client_secret: ConfigurationManager.get('ogClientSecret'), Accept: 'application/json' }; if (json) hd['Content-Type'] = 'application/json'; return hd; },
+  secrets: { client_id: '$MULE_CLIENT_ID', client_secret: '$MULE_CLIENT_SECRET' },
+  guard(op, method, url) {
+    const miss = ConfigurationManager.missingFor('foundry');
+    if (miss.length) { const m = `Configuración incompleta para Microsoft Foundry: ${miss.map(f => f.label).join(', ')}.`; ActivityMonitor.logLocal('foundry', op, 'config', m, { method, url }); throw new ConfigError(m); }
+  },
+  /** Cabeceras de trazabilidad expuestas por el gateway (sólo las que llegan al navegador). */
+  traceHeaders(rec) {
+    const out = []; const hd = (rec && rec.resHeaders) || {};
+    ['x-agent-session-id', 'x-agent-invocation-id', 'apim-request-id', 'x-correlation-id', 'x-request-id'].forEach(k => { if (hd[k]) out.push([k, hd[k]]); });
+    return out;
+  },
+  /** 1. GW - Agent card */
+  async agentCard() {
+    const op = 'Agent Card'; const url = this.url('/a2a/agentCard/v0.3') + '?api-version=v1';
+    this.guard(op, 'GET', url);
+    const rec = await HttpClient.request({ module: 'foundry', operation: op, method: 'GET', url, headers: this.headers(false), secrets: this.secrets, timeoutMs: ConfigurationManager.num('httpTimeout') * 1000 });
+    return finishCard(rec);
+  },
+  /** Validación común de respuestas JSON-RPC A2A. */
+  a2aResult(rec, ctx) {
+    if (rec.httpStatus >= 400) throw new ProtocolError(rec.errorMessage, rec);
+    const j = rec.resJson;
+    if (!j || typeof j !== 'object') { ActivityMonitor.finalize(rec, { outcome: 'protocol_error', errorMessage: rec.resText ? 'Respuesta no JSON.' : 'Respuesta vacía.' }); throw new ProtocolError(rec.errorMessage, rec); }
+    if (j.error) { const pe = j.error; ActivityMonitor.finalize(rec, { outcome: 'protocol_error', protocolError: pe, errorMessage: `Error JSON-RPC ${pe.code ?? ''}: ${pe.message || 'sin mensaje'}` }); throw new ProtocolError(rec.errorMessage, rec, pe); }
+    const { task, message } = A2A.unwrap(j.result);
+    const state = task && task.status && task.status.state;
+    const failed = state && ['failed', 'rejected'].includes(A2A.normState(state));
+    ActivityMonitor.finalize(rec, { outcome: failed ? 'protocol_error' : 'success', errorMessage: failed ? `La tarea A2A ha finalizado con estado «${state}».` : undefined, context: Object.assign({ taskId: task && task.id, contextId: A2A.contextOf(task, message), taskState: state }, ctx || {}) });
+    return { rec, task, message, result: j.result };
+  },
+  /** 2. GW - A2A message send (messageId = UUIDv4 nuevo en cada envío). */
+  async send(text, signal) {
+    const op = 'message/send'; const url = this.url('/a2a') + '?api-version=v1';
+    this.guard(op, 'POST', url);
+    const messageId = Util.uuid();
+    const payload = { jsonrpc: '2.0', id: '1', method: 'message/send', params: { message: { kind: 'message', messageId, role: 'user', parts: [{ kind: 'text', text }] }, configuration: { acceptedOutputModes: ['text/plain'] } } };
+    const hd = Object.assign(this.headers(true), { 'A2A-Version': '0.3' });
+    const rec = await HttpClient.request({ module: 'foundry', operation: op, method: 'POST', url, headers: hd, body: payload, secrets: this.secrets, signal, context: { messageId }, timeoutMs: ConfigurationManager.num('httpTimeout') * 1000 });
+    return this.a2aResult(rec, { messageId });
+  },
+  /** 3. GW - A2A get task (params.id = gw_a2a_response_id). */
+  async getTask(id, signal) {
+    const op = 'tasks/get'; const url = this.url('/a2a');
+    this.guard(op, 'POST', url);
+    const payload = { jsonrpc: '2.0', id: '2', method: 'tasks/get', params: { id } };
+    const hd = Object.assign(this.headers(true), { 'A2A-Version': '0.3' });
+    const rec = await HttpClient.request({ module: 'foundry', operation: op, method: 'POST', url, headers: hd, body: payload, secrets: this.secrets, signal, context: { taskId: id }, timeoutMs: ConfigurationManager.num('httpTimeout') * 1000 });
+    return this.a2aResult(rec);
+  },
+  /** 4. GW - Invoke via Responses / 5. GW - Continue conversation (previous_response_id = gw_previous_response_id). */
+  async responses(input, previousResponseId, signal) {
+    const op = previousResponseId ? 'Responses · continuar conversación' : 'Responses · invocación';
+    const url = this.url('/openai/responses') + '?api-version=v1';
+    this.guard(op, 'POST', url);
+    const payload = { input, stream: false, store: true };
+    if (previousResponseId) payload.previous_response_id = previousResponseId;
+    const rec = await HttpClient.request({ module: 'foundry', operation: op, method: 'POST', url, headers: this.headers(true), body: payload, secrets: this.secrets, signal, context: { previousResponseId: previousResponseId || null }, timeoutMs: ConfigurationManager.num('llmTimeout') * 1000 });
+    const parsed = LLMProxyClient.parse(rec.resJson, rec);
+    if (rec.httpStatus >= 400) { ActivityMonitor.finalize(rec, {}); return { rec, parsed }; }
+    if (!rec.resJson) { ActivityMonitor.finalize(rec, { outcome: 'protocol_error', errorMessage: rec.resText ? 'Respuesta no JSON.' : 'Respuesta vacía.' }); return { rec, parsed }; }
+    if (parsed.error) { ActivityMonitor.finalize(rec, { outcome: 'protocol_error', errorMessage: `Error devuelto por el agente: ${parsed.error}` }); return { rec, parsed }; }
+    const failed = parsed.status && /failed|cancelled|incomplete/.test(parsed.status);
+    ActivityMonitor.finalize(rec, { outcome: failed ? 'protocol_error' : 'success', errorMessage: failed ? `La respuesta ha finalizado con estado «${parsed.status}».` : undefined, context: { responseId: parsed.id, modelReturned: parsed.model } });
+    return { rec, parsed };
+  }
+};
+
 /* ------------------------------ LLMProxyClient ------------------------------ */
 const LLMProxyClient = {
   /** {Omni Gateway Base URL}{basepath}/responses (equivale a {{gateway_base_domain}}{{basepath}}/responses de Postman). */

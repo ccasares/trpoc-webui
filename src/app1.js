@@ -197,6 +197,7 @@ const MODULES = {
   semantic: { label: 'LLM Semantic Routing', icon: 'route', color: '#9ec60d' },
   models: { label: 'LLM Model Routing', icon: 'layers', color: '#74d1e0' },
   wallet: { label: 'LLM Model Wallet', icon: 'coins', color: '#e2a03f' },
+  foundry: { label: 'Microsoft Foundry Agent', icon: 'brain', color: '#7a5fc9' },
   monitor: { label: 'Monitor de actividad', icon: 'activity' },
   config: { label: 'Configuración', icon: 'gear' }
 };
@@ -208,6 +209,8 @@ const AppState = {
   semantic: { busy: false, last: null, expected: null },
   models: { tab: 'single', selected: null, compareSel: [], busy: false, last: null, compare: null },
   wallet: { role: 'compras', tab: 'single', selected: null, matrixSel: [], matrixRoles: ['compras', 'ingenieria'], busy: false, last: null, matrix: null, custom: '' },
+  /* Identificadores en memoria (no son configuración): gw_a2a_response_id y gw_previous_response_id. */
+  foundry: { epoch: 0, tab: 'a2a', a2aResponseId: null, contextId: null, taskState: null, polling: null, taskUI: null, previousResponseId: null, lastA2A: null, lastResp: null },
   monitor: { filterModule: '', filterOutcome: '', q: '', sort: 'ts', dir: 'desc', expanded: new Set() }
 };
 
@@ -231,21 +234,24 @@ const CONFIG_GROUPS = [
   { key: 'general', title: 'Omni Gateway (general)', icon: 'gateway', desc: 'Dominio y credenciales (client_id / client_secret) comunes de MuleSoft Omni Gateway, reutilizados por todos los casos de uso.' },
   { key: 'copilot', title: 'Copilot Studio', icon: 'copilot', desc: 'Agente de Microsoft Copilot Studio expuesto mediante A2A a través de Omni Gateway.' },
   { key: 'gcp', title: 'Google Cloud Agent', icon: 'cloud', desc: 'Agente de Google Cloud (ADK / Agent Engine) expuesto mediante A2A a través de Omni Gateway.' },
+  { key: 'foundry', title: 'Microsoft Foundry Agent', icon: 'brain', desc: 'Agente de Microsoft Foundry publicado en Omni Gateway (A2A 0.3 y OpenAI Responses). Usa el dominio y las credenciales comunes. El polling de tareas reutiliza el intervalo y el timeout de Copilot Studio.' },
   { key: 'llm', title: 'LLM Model Proxies', icon: 'layers', desc: 'Model Proxies de MuleSoft para Semantic Routing, Model Routing y Model Wallet.' },
   { key: 'mcp', title: 'MCP Server', icon: 'tool', desc: 'MCP Server de EasyVista protegido mediante Bearer Token de Microsoft Entra ID (identidades Colaborador y Lector).' },
   { key: 'entra', title: 'Identidades y Entra ID', icon: 'shield', desc: 'Identidades de Microsoft Entra ID (client_credentials) compartidas por todos los casos de uso. Cada identidad tiene su propio token. Tenant, scope y credenciales se configuran sólo en el servidor (variables de entorno de Heroku).' },
   { key: 'http', title: 'Red y tiempos', icon: 'clock', desc: 'Timeouts de las invocaciones HTTP.' }
 ];
 const CONFIG_FIELDS = [
-  { key: 'ogBaseUrl', group: 'general', label: 'Omni Gateway Base URL', type: 'url', persist: true, full: true, def: 'https://large-gateway-pc8vdu.2ky31l-1.deu-c1.eu1.cloudhub.io', placeholder: 'https://…', required: ['copilot', 'gcp', 'mcp', 'semantic', 'models', 'wallet'], hint: 'Dominio común de MuleSoft Omni Gateway. Se reutiliza en Copilot Studio, Google Cloud Agent, MCP Server y LLM Model Proxies (equivale a «gateway_base_domain»).' },
-  { key: 'ogClientId', group: 'general', label: 'client_id', sensitive: true, required: ['copilot', 'gcp', 'semantic', 'models'], hint: 'Credenciales comunes del gateway (cabeceras client_id / client_secret) para Copilot Studio, Google Cloud Agent y LLM Model Proxies (Semantic y Model Routing). Model Wallet usa el token de Entra ID.' },
-  { key: 'ogClientSecret', group: 'general', label: 'client_secret', sensitive: true, secret: true, required: ['copilot', 'gcp', 'semantic', 'models'] },
+  { key: 'ogBaseUrl', group: 'general', label: 'Omni Gateway Base URL', type: 'url', persist: true, full: true, def: 'https://large-gateway-pc8vdu.2ky31l-1.deu-c1.eu1.cloudhub.io', placeholder: 'https://…', required: ['copilot', 'gcp', 'mcp', 'semantic', 'models', 'wallet', 'foundry'], hint: 'Dominio común de MuleSoft Omni Gateway. Se reutiliza en Copilot Studio, Google Cloud Agent, MCP Server y LLM Model Proxies (equivale a «gateway_base_domain»).' },
+  { key: 'ogClientId', group: 'general', label: 'client_id', sensitive: true, required: ['copilot', 'gcp', 'semantic', 'models', 'foundry'], hint: 'Credenciales comunes del gateway (cabeceras client_id / client_secret) para Copilot Studio, Google Cloud Agent, Microsoft Foundry Agent y LLM Model Proxies (Semantic y Model Routing). Model Wallet usa el token de Entra ID.' },
+  { key: 'ogClientSecret', group: 'general', label: 'client_secret', sensitive: true, secret: true, required: ['copilot', 'gcp', 'semantic', 'models', 'foundry'] },
 
   { key: 'copilotBasePath', group: 'copilot', label: 'Copilot Studio API Base Path', persist: true, placeholder: 'p. ej. copilot-studio', required: ['copilot'] },
   { key: 'copilotPollInterval', group: 'copilot', label: 'Intervalo de polling (ms)', type: 'number', persist: true, def: 2500, min: 1000, max: 30000, hint: 'Intervalo inicial entre consultas GetTask. Tras 10 consultas se amplía progresivamente hasta 10 s.' },
   { key: 'copilotTaskTimeout', group: 'copilot', label: 'Timeout máximo de tareas (s)', type: 'number', persist: true, def: 180, min: 10, max: 1800, hint: 'Tiempo máximo de polling automático. Detener el polling no cancela la tarea remota.' },
 
   { key: 'gcpPath', group: 'gcp', label: 'Path del endpoint', persist: true, full: true, preview: () => ConfigurationManager.gcpEndpoint(), def: '/gcp/reasoningEngines/v1/projects/918892144379/locations/europe-west1/reasoningEngines/2688604997075075072/api/a2a/app', required: ['gcp'] },
+
+  { key: 'foundryBasePath', group: 'foundry', label: 'gateway_base_path', persist: true, full: true, def: 'foundry-demo-orquestador-pmo-v2', placeholder: 'p. ej. foundry-demo-orquestador-pmo-v2', required: ['foundry'], preview: () => ConfigurationManager.foundryUrl('/a2a'), hint: 'Base path de la API del agente de Microsoft Foundry en Omni Gateway. Se usan {base}/a2a/agentCard/v0.3, {base}/a2a y {base}/openai/responses.' },
 
   { key: 'llmSemanticPath', group: 'llm', label: 'multimodal_semanticrouting_basepath', persist: true, placeholder: '/…', required: ['semantic'], preview: () => ConfigurationManager.get('llmSemanticPath') ? LLMProxyClient.url('llmSemanticPath') : '' },
   { key: 'llmModelPath', group: 'llm', label: 'multimodel_modelrouting_basepath', persist: true, placeholder: '/…', required: ['models'], preview: () => ConfigurationManager.get('llmModelPath') ? LLMProxyClient.url('llmModelPath') : '' },
@@ -378,6 +384,7 @@ const ConfigurationManager = {
   gwUrl(path) { const b = String(this.values.ogBaseUrl || '').trim().replace(/\/+$/, ''); const p = String(path || '').trim(); if (!b) return ''; return p ? b + (p.startsWith('/') ? p : '/' + p) : b; },
   mcpEndpoint() { return this.gwUrl(this.values.mcpPath); },
   gcpEndpoint() { return this.gwUrl(this.values.gcpPath); },
+  foundryUrl(sub) { const b = String(this.values.foundryBasePath || '').trim().replace(/^\/+|\/+$/g, ''); return b ? this.gwUrl('/' + b + sub) : ''; },
   resetPrefs() { try { CookieStore.clearAll(); } catch (_) { } try { LocalStore.clearAll(); localStorage.removeItem(PREFS_KEY); } catch (_) { } },
   storeLabel() { return this.storeKind === 'cookie' ? 'cookie local' : this.storeKind === 'local' ? 'almacenamiento local' : 'sólo memoria'; },
 };

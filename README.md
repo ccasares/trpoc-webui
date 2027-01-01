@@ -7,6 +7,7 @@ Aplicación web de una sola página (HTML5 + CSS3 + JavaScript vanilla, sin fram
 - MCP Tool Explorer
 - Copilot Studio A2A
 - Google Cloud A2A
+- Microsoft Foundry Agent (A2A + OpenAI Responses)
 - LLM Semantic Routing
 - LLM Model Routing
 - LLM Model Wallet
@@ -84,6 +85,17 @@ Reproduce las peticiones «Multimodel - Wallet» de la colección de Postman:
 - **Cabecera de respuesta:** se muestra `X-Model-Wallet-Selected` en cada respuesta, en la matriz y en la tabla de consumo. Para que el navegador pueda leerla, la política CORS del gateway debe incluirla en `Access-Control-Expose-Headers`.
 - **Consumo:** tabla de consumo de la sesión por identidad y modelo (peticiones, errores HTTP y tokens del campo `usage` de las respuestas).
 
+## Microsoft Foundry Agent
+
+Reproduce la carpeta «2. Via MuleSoft Gateway» de la colección de Postman «TRD402 Mulesoft Foundry». `{base}` es «Omni Gateway Base URL» + `gateway_base_path` (Configuración → Microsoft Foundry Agent; valor por defecto `foundry-demo-orquestador-pmo-v2`). `mule_client_id` / `mule_client_secret` son el `client_id` / `client_secret` comunes del gateway.
+
+- **Agent Card:** `GET {base}/a2a/agentCard/v0.3?api-version=v1`.
+- **A2A message/send:** `POST {base}/a2a?api-version=v1` con `A2A-Version: 0.3`. El `messageId` es un UUIDv4 nuevo en cada envío. El `result.id` devuelto (`gw_a2a_response_id`) se guarda **sólo en memoria**.
+- **A2A tasks/get:** `POST {base}/a2a` con `params.id = gw_a2a_response_id`. Mientras la tarea no finalice se consulta automáticamente (intervalo y timeout de Copilot Studio); también puede consultarse a mano o detener el polling (no cancela la tarea remota).
+- **Responses:** `POST {base}/openai/responses?api-version=v1` con `{ input, stream: false, store: true }`. El `id` de cada respuesta (`gw_previous_response_id`) se guarda en memoria y se envía como `previous_response_id` en el siguiente mensaje. «Nueva conversación» lo elimina.
+
+Ninguno de los dos identificadores es configuración: no se guardan en cookies ni se exportan.
+
 ## Servicio de token
 
 | Endpoint | Descripción |
@@ -115,9 +127,9 @@ Si el servicio de token no está disponible, «Gestionar token» permite cargar 
 
 ## Configuración
 
-«Omni Gateway Base URL» es un único dominio que se reutiliza en Copilot Studio, Google Cloud Agent, MCP Server y LLM Model Proxies. En Google Cloud y MCP sólo se configura el path, y la página muestra la URL resultante.
+«Omni Gateway Base URL» es un único dominio que se reutiliza en Copilot Studio, Google Cloud Agent, Microsoft Foundry Agent, MCP Server y LLM Model Proxies. En Google Cloud, Foundry y MCP sólo se configura el path, y la página muestra la URL resultante.
 
-Del mismo modo, `client_id` y `client_secret` del gateway se configuran una sola vez en «Omni Gateway (general)». Se envían como cabeceras a Copilot Studio, Google Cloud Agent y LLM Semantic / Model Routing. LLM Model Wallet no los usa: se autentica con el token de Entra ID.
+Del mismo modo, `client_id` y `client_secret` del gateway se configuran una sola vez en «Omni Gateway (general)». Se envían como cabeceras a Copilot Studio, Google Cloud Agent, Microsoft Foundry Agent y LLM Semantic / Model Routing. LLM Model Wallet no los usa: se autentica con el token de Entra ID.
 
 ## CORS del gateway
 

@@ -264,6 +264,188 @@ const GCPView = {
   }
 };
 
+/* ------------------------------ Microsoft Foundry Agent ------------------------------ */
+const FoundryView = {
+  init(root) {
+    const S = AppState.foundry;
+    root.appendChild(viewHead('Caso de uso · Agent-to-Agent (A2A)', 'Microsoft Foundry Agent', 'Invocación de un agente de Microsoft Foundry publicado en MuleSoft Omni Gateway, con dos contratos: A2A 0.3 (message/send + tasks/get, asíncrono) y OpenAI Responses (conversación encadenada con previous_response_id).'));
+    this.cfg = h('div'); root.appendChild(this.cfg);
+    this.tabs = h('div', { class: 'tabs mt' }); root.appendChild(this.tabs);
+    // --- A2A ---
+    this.a2aChat = ChatPanel({ name: 'Microsoft Foundry Agent', sub: 'A2A 0.3 · message/send + tasks/get', icon: 'brain', color: '#7a5fc9', placeholder: 'Escriba un mensaje para el agente de Foundry…', onSend: (t) => this.sendA2A(t) });
+    this.resetA2A(); this.a2aChat.input.value = 'Hello, explain the big ban with details';
+    this.a2aInfo = h('dl', { class: 'kv small' });
+    this.checkBtn = h('button', { class: 'btn btn-ghost btn-sm', icon: 'refresh', onclick: () => this.manualCheck() }, 'Consultar tarea (tasks/get)');
+    this.stopBtn = h('button', { class: 'btn btn-ghost btn-sm', icon: 'stop', onclick: () => this.stopPolling('manual') }, 'Detener polling');
+    const cardBtn = h('button', { class: 'btn btn-ghost btn-sm', icon: 'card' }, 'Consultar Agent Card'); cardBtn.addEventListener('click', () => showAgentCard(FoundryClient, cardBtn));
+    this.a2aSide = h('div', { class: 'side-stack' },
+      sideCard('Tarea A2A (en memoria)', h('div', { class: 'hint', text: 'message/send devuelve una tarea asíncrona. Su result.id (gw_a2a_response_id) se guarda en memoria y se usa automáticamente en tasks/get. Cada envío genera un messageId UUIDv4 nuevo.' }), this.a2aInfo, h('div', { class: 'row' }, this.checkBtn, this.stopBtn), h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'plus', onclick: () => this.clearA2A() }, 'Limpiar'), cardBtn)),
+      sideCard('Endpoints', h('div', { class: 'tiny muted', text: 'message/send' }), h('div', { class: 'ins-url', 'data-ep': 'send' }), h('div', { class: 'tiny muted', text: 'tasks/get' }), h('div', { class: 'ins-url', 'data-ep': 'get' }), h('div', { class: 'row' }, h('span', { class: 'method', text: 'POST' }), h('span', { class: 'tag', text: 'JSON-RPC 2.0' }), h('span', { class: 'tag info', text: 'A2A-Version: 0.3' }))));
+    this.a2aPane = h('div', { class: 'chat-layout' }, this.a2aChat.el, this.a2aSide);
+    // --- Responses ---
+    this.rChat = ChatPanel({ name: 'Microsoft Foundry Agent', sub: 'OpenAI Responses · previous_response_id', icon: 'brain', color: '#7a5fc9', placeholder: 'Escriba un mensaje (se encadena con la respuesta anterior)…', onSend: (t) => this.sendResponses(t) });
+    this.resetResp(); this.rChat.input.value = 'Para la parte de Cronogramas qué agentes hay?';
+    this.rInfo = h('dl', { class: 'kv small' }); this.rUsage = h('div');
+    this.rSide = h('div', { class: 'side-stack' },
+      sideCard('Conversación (en memoria)', h('div', { class: 'hint', text: 'El id de cada respuesta (gw_previous_response_id) se guarda en memoria y se envía como previous_response_id en el siguiente mensaje para continuar la conversación.' }), this.rInfo, h('div', { class: 'row' }, h('button', { class: 'btn btn-ghost btn-sm', icon: 'plus', onclick: () => this.newConversation() }, 'Nueva conversación'))),
+      sideCard('Consumo de tokens (última respuesta)', this.rUsage),
+      sideCard('Endpoint', h('div', { class: 'ins-url', 'data-ep': 'resp' }), h('div', { class: 'row' }, h('span', { class: 'method', text: 'POST' }), h('span', { class: 'tag', text: 'stream: false' }), h('span', { class: 'tag info', text: 'store: true' }))));
+    this.rPane = h('div', { class: 'chat-layout' }, this.rChat.el, this.rSide);
+    root.append(h('div', { class: 'mt' }, this.a2aPane, this.rPane), Inspector.create('foundry'));
+    this.render(); Bus.on('config', () => this.refresh());
+  },
+  render() {
+    const S = AppState.foundry;
+    this.tabs.replaceChildren(...[['a2a', 'A2A · message/send + tasks/get', 'network'], ['responses', 'OpenAI Responses · conversación', 'chat']].map(([k, l, ic]) => h('button', { class: S.tab === k ? 'on' : '', icon: ic, onclick: () => { S.tab = k; this.render(); } }, l)));
+    $$('button svg', this.tabs).forEach(x => { x.style.width = '17px'; x.style.height = '17px'; });
+    this.a2aPane.hidden = S.tab !== 'a2a'; this.rPane.hidden = S.tab !== 'responses';
+    this.refresh();
+  },
+  kv(el, rows) { el.replaceChildren(...rows.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { class: 'mono', text: v })])); },
+  traceChips(rec) { const t = FoundryClient.traceHeaders(rec); return t.length ? h('div', { class: 'meta-chips' }, t.map(([k, v]) => h('div', { class: 'mchip' }, h('small', { text: k }), h('b', { text: v })))) : null; },
+  refresh() {
+    const S = AppState.foundry; const P = S.polling;
+    this.cfg.replaceChildren(); const n = configMissingNotice('foundry'); if (n) this.cfg.appendChild(n);
+    const ep = (k, v) => { const e = $(`[data-ep="${k}"]`, this.a2aSide) || $(`[data-ep="${k}"]`, this.rSide); if (e) e.textContent = v || '(sin configurar)'; };
+    ep('send', FoundryClient.url('/a2a') && FoundryClient.url('/a2a') + '?api-version=v1'); ep('get', FoundryClient.url('/a2a')); ep('resp', FoundryClient.url('/openai/responses') && FoundryClient.url('/openai/responses') + '?api-version=v1');
+    this.kv(this.a2aInfo, [['gw_a2a_response_id', S.a2aResponseId || '—'], ['contextId', S.contextId || '—'], ['Estado', S.taskState ? `${A2A.stateLabel(S.taskState)} (${S.taskState})` : '—'], ['Polling', P ? (P.stopped ? `Detenido · ${P.count} consulta(s)` : `Activo · ${P.count} consulta(s)`) : 'Inactivo']]);
+    this.checkBtn.disabled = !S.a2aResponseId || !!(P && P.inflight); this.stopBtn.disabled = !P || P.stopped;
+    const L = S.lastResp;
+    this.kv(this.rInfo, [['gw_previous_response_id', S.previousResponseId || '— (nueva conversación)'], ['Estado', (L && L.parsed.status) || '—'], ['Modelo', (L && L.parsed.model) || '—'], ['Latencia', L && L.rec.duration != null ? Util.fmtMs(L.rec.duration) : '—']]);
+    const u = L && L.parsed.usage;
+    this.rUsage.replaceChildren(u && u.total != null ? h('div', { class: 'meta-chips' }, [['Entrada', u.input], ['Salida', u.output], ['Razonamiento', u.reasoning], ['Total', u.total]].filter(x => x[1] != null).map(([k, v]) => h('div', { class: 'mchip' }, h('small', { text: k }), h('b', { text: Util.fmtNum(v) })))) : h('div', { class: 'small muted', text: 'Disponible cuando la respuesta incluye el campo «usage».' }));
+  },
+  resetA2A() { this.a2aChat.empty(emptyState('brain', 'Agente de Microsoft Foundry · A2A', 'El prompt de la colección está cargado en el editor. Al enviar se ejecuta message/send y, mientras la tarea no finalice, tasks/get con el id devuelto.')); },
+  resetResp() { this.rChat.empty(emptyState('brain', 'Agente de Microsoft Foundry · Responses', 'El primer mensaje inicia la conversación; los siguientes se encadenan con previous_response_id.')); },
+  /* ---------- A2A ---------- */
+  renderTask(task, message, rec, extra) {
+    CopilotView.renderResult.call({ chat: this.a2aChat }, task, message, rec, extra || null);
+    const tc = this.traceChips(rec); if (tc) { const last = this.a2aChat.body.lastElementChild; const bub = last && last.querySelector('.bubble'); if (bub) bub.appendChild(tc); }
+  },
+  async sendA2A(text) {
+    const S = AppState.foundry; this.stopPolling(null, true); S.epoch++; const epoch = S.epoch;
+    this.a2aChat.user(text); const stop = this.a2aChat.typing(); this.a2aChat.setBusy(true);
+    try {
+      const r = await FoundryClient.send(text);
+      if (epoch !== S.epoch) return;
+      stop();
+      if (r.task && r.task.id) S.a2aResponseId = r.task.id; else if (r.result && r.result.id) S.a2aResponseId = r.result.id;
+      S.contextId = A2A.contextOf(r.task, r.message) || null;
+      const st = r.task && r.task.status && r.task.status.state; S.taskState = st || null;
+      if (r.task && st && !A2A.isTerminal(st) && !A2A.isInterrupted(st)) this.taskBubble(r.task, epoch, r.rec);
+      else this.renderTask(r.task, r.message, r.rec);
+    } catch (e) { if (epoch !== S.epoch) return; stop(); this.a2aChat.error(e); }
+    finally { if (epoch === S.epoch) this.a2aChat.setBusy(false); this.refresh(); }
+  },
+  taskBubble(task, epoch, rec) {
+    const S = AppState.foundry;
+    const stateTag = h('span', { class: `tag ${A2A.stateCls(task.status.state)}`, text: A2A.stateLabel(task.status.state) });
+    const counter = h('span', { class: 'tag', text: '0 consultas' }); const last = h('span', { class: 'tiny muted', text: '' }); const note = h('div', { class: 'tiny muted' });
+    const box = h('div', { class: 'task-box' }, h('div', { class: 'tb-row' }, h('span', { class: 'spinner' }), h('b', { style: { fontWeight: 500 }, text: 'Tarea asíncrona en curso' }), stateTag), h('div', { class: 'tb-row' }, h('span', { class: 'mono tiny', text: `gw_a2a_response_id: ${task.id}` })), h('div', { class: 'tb-row' }, counter, last), note);
+    const msg = this.a2aChat.add('agent', box, [h('span', { text: Util.fmtTime(new Date()) }), rec && rec.duration != null ? h('span', { text: `message/send ⏱ ${Util.fmtMs(rec.duration)}` }) : null]);
+    const ui = { msg, box, stateTag, counter, last, note, taskId: task.id, epoch, count: 0 };
+    S.taskUI = ui; this.startPolling(ui);
+  },
+  updateTaskUI(ui, task) {
+    const st = task && task.status && task.status.state;
+    ui.stateTag.className = `tag ${A2A.stateCls(st)}`; ui.stateTag.textContent = A2A.stateLabel(st) + (st ? ` (${st})` : '');
+    ui.counter.textContent = `${ui.count} consulta${ui.count === 1 ? '' : 's'}`; ui.last.textContent = `Última: ${Util.fmtTime(new Date())}`;
+  },
+  completeTask(ui, task, rec) {
+    if (ui.done) return; ui.done = true;
+    const sp = ui.box.querySelector('.spinner'); if (sp) sp.remove();
+    ui.box.querySelector('b').textContent = 'Tarea asíncrona finalizada';
+    const S = AppState.foundry; if (task.contextId) S.contextId = task.contextId; S.taskState = task.status && task.status.state;
+    this.renderTask(task, null, rec, h('span', { class: 'tag slate', text: `tasks/get #${ui.count}` }));
+  },
+  /** Procesa una respuesta de tasks/get; devuelve true si la tarea ha terminado. */
+  onTask(ui, r) {
+    const S = AppState.foundry; const st = r.task && r.task.status && r.task.status.state; S.taskState = st || S.taskState;
+    if (ui) { ui.count++; this.updateTaskUI(ui, r.task); }
+    if (r.task && (A2A.isTerminal(st) || A2A.isInterrupted(st))) { if (ui) this.completeTask(ui, r.task, r.rec); else this.renderTask(r.task, null, r.rec); return true; }
+    return false;
+  },
+  startPolling(ui) {
+    const S = AppState.foundry; this.stopPolling(null, true);
+    const P = { ui, taskId: ui.taskId, count: 0, started: Date.now(), stopped: false, inflight: false, errors: 0, ctrl: new AbortController(), epoch: ui.epoch };
+    S.polling = P;
+    const base = ConfigurationManager.num('copilotPollInterval'); const timeout = ConfigurationManager.num('copilotTaskTimeout') * 1000;
+    ui.note.textContent = `Polling automático (tasks/get) cada ${Util.fmtMs(base)} · timeout ${Math.round(timeout / 1000)} s`;
+    const next = () => { if (P.stopped) return; const f = P.count >= 10 ? Math.min(4, Math.pow(1.25, P.count - 9)) : 1; P.timer = setTimeout(tick, Math.min(10000, base * f)); };
+    const tick = async () => {
+      if (P.stopped) return;
+      if (Date.now() - P.started > timeout) { this.stopPolling('timeout'); return; }
+      P.inflight = true; P.count++; this.refresh();
+      try {
+        const r = await FoundryClient.getTask(S.a2aResponseId || P.taskId, P.ctrl.signal);
+        if (P.stopped || P.epoch !== S.epoch) return;
+        P.errors = 0;
+        if (this.onTask(ui, r)) { P.stopped = true; return; }
+      } catch (e) {
+        if (P.stopped || P.epoch !== S.epoch) return;
+        // Una tarea fallida se devuelve como error de protocolo con la tarea en la respuesta.
+        const t = e.rec && e.rec.resJson && e.rec.resJson.result && A2A.unwrap(e.rec.resJson.result).task;
+        if (t && A2A.isTerminal(t.status && t.status.state)) { ui.count++; this.updateTaskUI(ui, t); this.completeTask(ui, t, e.rec); P.stopped = true; return; }
+        P.errors++; ui.note.textContent = `Error en tasks/get (${P.errors}/3): ${e.message}`;
+        if (P.errors >= 3) { this.stopPolling('errors'); return; }
+      } finally { P.inflight = false; this.refresh(); }
+      next();
+    };
+    next();
+  },
+  stopPolling(reason, silent) {
+    const P = AppState.foundry.polling; if (!P || P.stopped) return;
+    P.stopped = true; clearTimeout(P.timer); P.ctrl.abort();
+    const msgs = { manual: 'Consultas detenidas manualmente. La tarea remota NO se ha cancelado: puede seguir consultándola con tasks/get.', timeout: 'Timeout máximo de polling alcanzado. La tarea remota no se ha cancelado.', errors: 'Polling detenido tras 3 errores consecutivos. La tarea remota no se ha cancelado.' };
+    if (reason && P.ui) { P.ui.note.textContent = msgs[reason]; const sp = P.ui.box.querySelector('.spinner'); if (sp) sp.remove(); }
+    if (reason && !silent) UI.toast('Polling detenido', msgs[reason], 'warn', 6000);
+    this.refresh();
+  },
+  async manualCheck() {
+    const S = AppState.foundry; if (!S.a2aResponseId || (S.polling && S.polling.inflight)) return;
+    const epoch = S.epoch; UI.busy(this.checkBtn, true, 'tasks/get…');
+    const ui = S.taskUI && S.taskUI.taskId === S.a2aResponseId && !S.taskUI.done ? S.taskUI : null;
+    try {
+      const r = await FoundryClient.getTask(S.a2aResponseId);
+      if (epoch !== S.epoch) return;
+      if (this.onTask(ui, r)) { if (S.polling && !S.polling.stopped) { S.polling.stopped = true; clearTimeout(S.polling.timer); } }
+      else UI.toast('Estado de la tarea', `${A2A.stateLabel(S.taskState)} (${S.taskState || 'sin estado'})`, 'info', 2500);
+    } catch (e) {
+      if (epoch !== S.epoch) return;
+      const t = e.rec && e.rec.resJson && e.rec.resJson.result && A2A.unwrap(e.rec.resJson.result).task;
+      if (t && t.status) { S.taskState = t.status.state; if (S.polling && !S.polling.stopped) { S.polling.stopped = true; clearTimeout(S.polling.timer); } if (ui) { ui.count++; this.updateTaskUI(ui, t); this.completeTask(ui, t, e.rec); } else this.renderTask(t, null, e.rec); }
+      else UI.toast('tasks/get ha fallado', e.message, 'err', 7000);
+    } finally { UI.busy(this.checkBtn, false); this.refresh(); }
+  },
+  clearA2A() {
+    const S = AppState.foundry; this.stopPolling(null, true);
+    S.epoch++; S.a2aResponseId = null; S.contextId = null; S.taskState = null; S.polling = null; S.taskUI = null;
+    this.a2aChat.setBusy(false); this.resetA2A(); this.refresh();
+  },
+  /* ---------- Responses ---------- */
+  async sendResponses(text) {
+    const S = AppState.foundry; const gen = S.rGen = (S.rGen || 0) + 1;
+    this.rChat.user(text); const stop = this.rChat.typing(); this.rChat.setBusy(true);
+    try {
+      const r = await FoundryClient.responses(text, S.previousResponseId);
+      if (gen !== S.rGen) return;
+      stop(); S.lastResp = r;
+      if (r.rec.outcome === 'success') {
+        if (r.parsed.id) S.previousResponseId = r.parsed.id;
+        const body = h('div', { class: 'stack', style: { gap: '10px' } }, r.parsed.text ? h('div', { class: 'md' }, ResponseRenderer.text(r.parsed.text)) : h('div', { class: 'small muted', text: 'La respuesta no contiene texto (output_text / output[].content[].text).' }));
+        const tc = this.traceChips(r.rec); if (tc) body.appendChild(tc);
+        this.rChat.add('agent', body, [h('span', { text: Util.fmtTime(new Date()) }), h('span', { text: `⏱ ${Util.fmtMs(r.rec.duration)}` }), r.parsed.status ? h('span', { class: 'tag ok', text: r.parsed.status }) : null, r.parsed.usage.total != null ? h('span', { class: 'tag', text: `${Util.fmtNum(r.parsed.usage.total)} tokens` }) : null, r.parsed.text ? h('button', { class: 'btn btn-ghost btn-xs', icon: 'copy', onclick: () => Util.copy(r.parsed.text) }, 'Copiar') : null]);
+      } else this.rChat.add('err', llmResultBody(r.parsed, r.rec));
+    } catch (e) { if (gen !== S.rGen) return; stop(); this.rChat.error(e); }
+    finally { if (gen === S.rGen) this.rChat.setBusy(false); this.refresh(); }
+  },
+  newConversation() {
+    const S = AppState.foundry; S.rGen = (S.rGen || 0) + 1; S.previousResponseId = null; S.lastResp = null;
+    this.rChat.setBusy(false); this.resetResp(); this.refresh();
+    UI.toast('Nueva conversación', 'Se ha eliminado gw_previous_response_id: el siguiente mensaje inicia una conversación nueva.', 'info', 3500);
+  }
+};
+
 /* ------------------------------ LLM Semantic Routing ------------------------------ */
 const SEM_CARDS = [
   { cat: 'Code', icon: 'code', color: '#5f7997', text: 'Implement a merge sort algorithm in Java?' },
@@ -633,7 +815,7 @@ const MonitorView = {
     root.appendChild(viewHead('Operación', 'Monitor de actividad', 'Invocaciones realizadas desde esta aplicación durante la sesión actual. No representa estadísticas globales de MuleSoft Agent Fabric ni de Anypoint Monitoring.'));
     this.kpis = h('div', { class: 'grid g5' }); this.charts = h('div', { class: 'grid g2 mt' }); this.tableBox = h('div');
     const M = AppState.monitor;
-    const modSel = h('select', { class: 'select', 'aria-label': 'Filtrar por caso de uso', onchange: () => { M.filterModule = modSel.value; this.paintTable(); } }, h('option', { value: '', text: 'Todos los casos de uso' }), ['mcp', 'copilot', 'gcp', 'semantic', 'models', 'wallet'].map(k => h('option', { value: k, text: MODULES[k].label })));
+    const modSel = h('select', { class: 'select', 'aria-label': 'Filtrar por caso de uso', onchange: () => { M.filterModule = modSel.value; this.paintTable(); } }, h('option', { value: '', text: 'Todos los casos de uso' }), ['mcp', 'copilot', 'gcp', 'foundry', 'semantic', 'models', 'wallet'].map(k => h('option', { value: k, text: MODULES[k].label })));
     const outSel = h('select', { class: 'select', 'aria-label': 'Filtrar por resultado', onchange: () => { M.filterOutcome = outSel.value; this.paintTable(); } }, h('option', { value: '', text: 'Todos los resultados' }), h('option', { value: 'ok', text: 'Correctas' }), h('option', { value: 'fail', text: 'Fallidas' }), Object.entries(OUTCOMES).map(([k, o]) => h('option', { value: k, text: `· ${o.label}` })));
     const q = h('input', { class: 'input', type: 'search', placeholder: 'Buscar operación, endpoint, modelo…', 'aria-label': 'Buscar', oninput: Util.debounce(() => { M.q = q.value.trim().toLowerCase(); this.paintTable(); }, 200) });
     const inc = h('input', { type: 'checkbox' });
@@ -652,7 +834,7 @@ const MonitorView = {
     this.kpis.replaceChildren(k('slate', 'Invocaciones', String(st.total), st.pending ? `${st.pending} en curso` : 'Sesión actual'), k('ok', 'Porcentaje de éxito', st.done ? `${Math.round(st.ok / st.done * 100)} %` : '—', `${st.ok} correctas`), k('err', 'Fallidas', String(st.fail), 'Transporte, HTTP o protocolo'), k('', 'Latencia media', st.avg != null ? Util.fmtMs(st.avg) : '—', 'Invocaciones con respuesta'), k('green', 'Última actividad', st.last ? Util.fmtTime(st.last) : '—', st.last ? Util.ago(st.last) : '—'));
   },
   paintCharts() {
-    const recs = ActivityMonitor.records; const mods = ['mcp', 'copilot', 'gcp', 'semantic', 'models', 'wallet'];
+    const recs = ActivityMonitor.records; const mods = ['mcp', 'copilot', 'gcp', 'foundry', 'semantic', 'models', 'wallet'];
     const per = mods.map(m => { const l = recs.filter(r => r.module === m); const s = ActivityMonitor.stats(l); return { m, ...s }; });
     const maxN = Math.max(1, ...per.map(p => p.total));
     const byMod = h('div', { class: 'bars' }, per.map(p => h('div', { class: 'bar-row' }, h('span', { class: 'bl', text: MODULES[p.m].label }), h('div', { class: 'bar-track', style: { display: 'flex' } }, h('div', { class: 'bar-fill b3', style: { width: `${p.ok / maxN * 100}%`, borderRadius: '8px 0 0 8px' } }), h('div', { class: 'bar-fill err', style: { width: `${p.fail / maxN * 100}%`, borderRadius: '0 8px 8px 0' } })), h('span', { class: 'bv', text: `${p.total}${p.done ? ` · ${Math.round(p.ok / p.done * 100)} %` : ''}` }))));
